@@ -360,6 +360,8 @@ fn rest_api_do_command(
         Command::Shutdown => {
             simple_api_command(socket, "PUT", "shutdown", None).map_err(Error::HttpApiClient)
         }
+        Command::MigrationProgress => simple_api_command(socket, "GET", "migration-progress", None)
+            .map_err(Error::HttpApiClient),
         Command::Nmi => {
             simple_api_command(socket, "PUT", "nmi", None).map_err(Error::HttpApiClient)
         }
@@ -525,6 +527,7 @@ fn dbus_api_do_command(
         Command::BalloonStats => proxy.api_vm_balloon_stats(),
         Command::Counters => proxy.api_vm_counters(),
         Command::Ping => proxy.api_vmm_ping(),
+        Command::MigrationProgress => todo!(),
         Command::Nmi => proxy.api_vm_nmi(),
         Command::Shutdown => proxy.api_vm_shutdown(),
         Command::Resize {
@@ -929,6 +932,8 @@ enum Command {
     Delete,
     #[command(about = "Info on the VM")]
     Info,
+    #[command(about = "Query migration progress")]
+    MigrationProgress,
     #[command(about = "Trigger NMI")]
     Nmi,
     #[command(about = "Pause the VM")]
