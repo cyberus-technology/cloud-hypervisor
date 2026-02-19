@@ -38,6 +38,7 @@ pub struct Cmos {
     data: [u8; DATA_LEN],
     reset_evt: EventFd,
     vcpus_kill_signalled: Arc<AtomicBool>,
+    vcpus_pause_signalled: Arc<AtomicBool>,
 }
 
 impl Cmos {
@@ -49,6 +50,7 @@ impl Cmos {
         mem_above_4g: u64,
         reset_evt: EventFd,
         vcpus_kill_signalled: Arc<AtomicBool>,
+        vcpus_pause_signalled: Arc<AtomicBool>,
         state: Option<CmosState>,
     ) -> Cmos {
         let mut data = [0u8; DATA_LEN];
@@ -79,6 +81,7 @@ impl Cmos {
             data,
             reset_evt,
             vcpus_kill_signalled,
+            vcpus_pause_signalled,
         }
     }
 }
@@ -115,7 +118,9 @@ impl BusDevice for Cmos {
                     self.reset_evt.write(1).unwrap();
                     // Spin until we are sure the reset_evt has been handled and that when
                     // we return from the KVM_RUN we will exit rather than re-enter the guest.
-                    while !self.vcpus_kill_signalled.load(Ordering::SeqCst) {
+                    while !self.vcpus_kill_signalled.load(Ordering::SeqCst)
+                        && !self.vcpus_pause_signalled.load(Ordering::SeqCst)
+                    {
                         // This is more effective than thread::yield_now() at
                         // avoiding a priority inversion with the VMM thread
                         thread::sleep(Duration::from_millis(1));
@@ -213,12 +218,26 @@ mod tests {
     fn restore_preserves_selected_register_and_data() {
         let kill = Arc::new(AtomicBool::new(false));
         let reset = EventFd::new(libc::EFD_NONBLOCK).unwrap();
-        let mut cmos = Cmos::new(0, 0, reset.try_clone().unwrap(), Arc::clone(&kill), None);
+        let mut cmos = Cmos::new(
+            0,
+            0,
+            reset.try_clone().unwrap(),
+            Arc::clone(&kill),
+            Arc::new(AtomicBool::new(false)),
+            None,
+        );
         cmos.write(0, INDEX_OFFSET, &[0x41]);
         cmos.write(0, DATA_OFFSET, &[0xab]);
 
         let state = cmos.snapshot().unwrap().to_state().unwrap();
-        let mut restored = Cmos::new(0, 0, reset, kill, Some(state));
+        let mut restored = Cmos::new(
+            0,
+            0,
+            reset,
+            kill,
+            Arc::new(AtomicBool::new(false)),
+            Some(state),
+        );
         let mut data = [0];
         restored.read(0, DATA_OFFSET, &mut data);
         assert_eq!(data, [0xab]);
