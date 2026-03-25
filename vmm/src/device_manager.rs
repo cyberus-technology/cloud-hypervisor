@@ -236,6 +236,10 @@ pub enum DeviceManagerError {
     #[error("Cannot create virtio-console device")]
     CreateVirtioConsole(#[source] io::Error),
 
+    /// Failed to trigger a device's post-migration announcements.
+    #[error("Failed to trigger post-migration announcements")]
+    PostMigrationAnnounce(#[source] io::Error),
+
     /// Cannot create virtio-rng device
     #[error("Cannot create virtio-rng device")]
     CreateVirtioRng(#[source] io::Error),
@@ -6295,6 +6299,19 @@ impl DeviceManager {
 
     pub(crate) fn acpi_platform_addresses(&self) -> &AcpiPlatformAddresses {
         &self.acpi_platform_addresses
+    }
+
+    /// Triggers announcements through each device's existing backend.
+    pub fn post_migration_announce(&self) -> DeviceManagerResult<()> {
+        for device in &self.virtio_devices {
+            device
+                .virtio_device
+                .lock()
+                .unwrap()
+                .post_migration_announce()
+                .map_err(DeviceManagerError::PostMigrationAnnounce)?;
+        }
+        Ok(())
     }
 
     /// Returns a list of devices for which a boot index was configured.
