@@ -48,9 +48,9 @@ use crate::api::http::{EndpointHandler, HttpError, error_response};
 use crate::api::{
     AddDisk, ApiAction, ApiError, ApiRequest, DeviceConfig, NetConfig, VmAddDevice, VmAddFs,
     VmAddGenericVhostUser, VmAddNet, VmAddPmem, VmAddUserDevice, VmAddVdpa, VmAddVsock, VmBoot,
-    VmCancelMigration, VmConfig, VmCounters, VmDelete, VmDiskMirrorComplete, VmDiskMirrorStart,
-    VmDiskMirrorStatus, VmNmi, VmPause, VmPostMigrationAnnounce, VmPowerButton, VmReboot,
-    VmReceiveMigration, VmReceiveMigrationData, VmRemoveDevice, VmResize, VmResizeDisk,
+    VmCancelMigration, VmConfig, VmCounters, VmDelete, VmDiskMirrorCancel, VmDiskMirrorComplete,
+    VmDiskMirrorStart, VmDiskMirrorStatus, VmNmi, VmPause, VmPostMigrationAnnounce, VmPowerButton,
+    VmReboot, VmReceiveMigration, VmReceiveMigrationData, VmRemoveDevice, VmResize, VmResizeDisk,
     VmResizeZone, VmRestore, VmResume, VmSendMigration, VmShutdown, VmSnapshot,
 };
 use crate::config::RestoreConfig;
@@ -273,6 +273,8 @@ vm_action_put_handler_body!(VmDiskMirrorStart);
 vm_action_put_handler_body!(VmDiskMirrorStatus);
 
 vm_action_put_handler_body!(VmDiskMirrorComplete);
+
+vm_action_put_handler_body!(VmDiskMirrorCancel);
 
 impl PutHandler for VmResize {
     fn handle_request(
