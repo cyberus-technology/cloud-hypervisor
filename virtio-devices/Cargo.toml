@@ -52,6 +52,7 @@ vmm-sys-util = { workspace = true }
 zerocopy = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
+block = { path = "../block", features = ["test-utils"] }
 vhost-user-backend = { workspace = true }
 
 [lints]
