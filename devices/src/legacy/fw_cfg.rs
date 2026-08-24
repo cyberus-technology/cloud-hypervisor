@@ -156,6 +156,12 @@ pub struct FwCfgState {
     dma_address: u64,
 }
 
+// ARM MMIO transport needs a rework.
+// Find more details here: https://github.com/cobaltcore-dev/cobaltcore/issues/650
+#[cfg(all(feature = "fw_cfg", target_arch = "aarch64"))]
+compile_error!(
+    "fw_cfg is not supported on aarch64: the MMIO transport is incomplete and defective."
+);
 /// https://www.qemu.org/docs/master/specs/fw_cfg.html
 #[derive(Debug)]
 pub struct FwCfg {
@@ -682,40 +688,40 @@ impl FwCfg {
         Ok(())
     }
 
-    fn read_content(content: &FwCfgContent, offset: u32, data: &mut [u8]) -> Result<()> {
+    /// Copies the content at `offset` into `data` and fills the rest of `data` with zeros.
+    ///
+    /// Returns the number of content bytes copied, which is less than `data.len()` if the read
+    /// crosses the end of the content.
+    fn read_content(content: &FwCfgContent, offset: u32, data: &mut [u8]) -> Result<u32> {
+        // A file can shrink after the last access, so the offset may be past the end.
+        let len = cmp::min(content.size()?.saturating_sub(offset), data.len() as u32) as usize;
+        let (data, rest) = data.split_at_mut(len);
         // Zero fill rather than the usual 0xff fill for QEMU compatibility
-        data.fill(0);
-        let start = offset as usize;
-        let end = start + data.len();
-        match content {
-            FwCfgContent::Bytes(b) => {
-                if end <= b.len() {
-                    data.copy_from_slice(&b[start..end]);
-                }
-            }
-            FwCfgContent::Slice(s) => {
-                if end <= s.len() {
-                    data.copy_from_slice(&s[start..end]);
-                }
-            }
-            FwCfgContent::File(o, f) => {
-                f.read_exact_at(data, o + offset as u64)?;
-            }
-            FwCfgContent::U32(n) => {
-                let bytes = n.to_le_bytes();
-                if end <= bytes.len() {
-                    data.copy_from_slice(&bytes[start..end]);
-                }
-            }
+        rest.fill(0);
+        if len == 0 {
+            return Ok(0);
         }
-        Ok(())
+        let start = offset as usize;
+        let end = start + len;
+        match content {
+            FwCfgContent::Bytes(b) => data.copy_from_slice(&b[start..end]),
+            FwCfgContent::Slice(s) => data.copy_from_slice(&s[start..end]),
+            FwCfgContent::File(o, f) => f.read_exact_at(data, o + offset as u64)?,
+            FwCfgContent::U32(n) => data.copy_from_slice(&n.to_le_bytes()[start..end]),
+        }
+        Ok(len as u32)
     }
 
+    /// Reads the selected item at the internal cursor into `data`.
+    ///
+    /// Bytes past the end of the item and reads with an invalid selector yield zeros, like QEMU.
     fn read_data(&mut self, data: &mut [u8]) {
-        if let Ok(content) = self.get_selected_content()
-            && Self::read_content(content, self.data_offset, data).is_ok()
+        match self
+            .get_selected_content()
+            .and_then(|content| Self::read_content(content, self.data_offset, data))
         {
-            self.data_offset += data.len() as u32;
+            Ok(len) => self.data_offset += len,
+            Err(_) => data.fill(0),
         }
     }
 }
@@ -781,6 +787,11 @@ impl BusDevice for FwCfg {
                 // treats a 1-byte read at this offset as a data read. Bypass to mimic QEMU quirk.
                 self.read_data(data);
             }
+            // TODO(fw_cfg): For now we need to allow arbitrary length reads from DATA because we
+            // cannot distinguish between on one multi byte long read and multiple single-byte
+            // reads. There is an open issue in kvm-ioctls:
+            // https://github.com/rust-vmm/kvm/issues/371 Once this is solved, we should only
+            // support one-byte-length reads.
             (FW_CFG_DATA_OFFSET, _) => self.read_data(data),
             (FW_CFG_DMA_HI_OFFSET, 4) => {
                 let addr = self.dma_address;
@@ -1324,6 +1335,30 @@ mod tests {
     }
 
     #[test]
+    fn test_register_allow_arbitrary_length_reads_from_data() {
+        let mut fw_cfg = FwCfg::new(GuestMemoryAtomic::new(GuestMemory::default()), None);
+        fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &[FW_CFG_SIGNATURE as u8, 0]);
+
+        // Two-byte reads are served.
+        let mut buff = [0xEF; 2];
+        fw_cfg.read(0, FW_CFG_DATA_OFFSET, &mut buff);
+        assert_eq!(buff, *b"QE");
+        assert_eq!(fw_cfg.data_offset, 2);
+        // Four-byte reads are served.
+        let mut buff = [0xEF; 4];
+        fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &[FW_CFG_SIGNATURE as u8, 0]);
+        fw_cfg.read(0, FW_CFG_DATA_OFFSET, &mut buff);
+        assert_eq!(buff, *b"QEMU");
+        assert_eq!(fw_cfg.data_offset, 4);
+        // Eight-byte reads are served.
+        let mut buff = [0xEF; 8];
+        fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &[FW_CFG_SIGNATURE as u8, 0]);
+        fw_cfg.read(0, FW_CFG_DATA_OFFSET, &mut buff);
+        assert_eq!(buff, *b"QEMU\0\0\0\0");
+        assert_eq!(fw_cfg.data_offset, 4);
+    }
+
+    #[test]
     fn test_register_invalid_ports_leaves_buffer_untouched() {
         // We should not answer reads from unknown ports.
         let mut fw_cfg = FwCfg::new(GuestMemoryAtomic::new(GuestMemory::default()), None);
@@ -1362,5 +1397,77 @@ mod tests {
         fw_cfg.read(0, FW_CFG_SELECTOR_OFFSET, &mut buff);
         assert_eq!(fw_cfg.data_offset, 1);
         assert_eq!(buff, [0x0; 2]);
+    }
+
+    #[test]
+    fn test_register_reads_past_eof_return_zero() {
+        let mut fw_cfg = FwCfg::new(GuestMemoryAtomic::new(GuestMemory::default()), None);
+        fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &[FW_CFG_SIGNATURE as u8, 0]);
+        let mut buff = [0xEF; 8];
+        let max_offset = FW_CFG_SIGNATURE_CONTENT.len() as u32;
+        for (offset, byte) in buff.iter_mut().enumerate() {
+            fw_cfg.read(0, FW_CFG_DATA_OFFSET, byte.as_mut_bytes());
+            let expected_offset = if (offset as u32 + 1) < max_offset {
+                offset as u32 + 1
+            } else {
+                max_offset
+            };
+            assert_eq!(fw_cfg.data_offset, expected_offset);
+        }
+        assert_eq!(buff[..4], FW_CFG_SIGNATURE_CONTENT);
+        assert_eq!(buff[4..], [0; 4]);
+    }
+
+    #[test]
+    fn test_register_reads_with_invalid_selector() {
+        const SELECTOR_INITIALIZED_WITH_DEFAULT: u16 = 0x08;
+        let mut fw_cfg = FwCfg::new(GuestMemoryAtomic::new(GuestMemory::default()), None);
+        fw_cfg.known_items[SELECTOR_INITIALIZED_WITH_DEFAULT as usize] = FwCfgContent::Slice(&[]);
+        fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &[0xFF, 0]);
+        let mut buff = [0xEF_u8; 8];
+        for byte in buff.iter_mut() {
+            fw_cfg.read(0, FW_CFG_DATA_OFFSET, byte.as_mut_bytes());
+            assert_eq!(fw_cfg.data_offset, 0);
+        }
+        assert_eq!(buff, [0; 8]);
+
+        fw_cfg.write(
+            0,
+            FW_CFG_SELECTOR_OFFSET,
+            &SELECTOR_INITIALIZED_WITH_DEFAULT.to_le_bytes(),
+        );
+        let mut buff = [0xEF_u8; 8];
+        for byte in buff.iter_mut() {
+            fw_cfg.read(0, FW_CFG_DATA_OFFSET, byte.as_mut_bytes());
+            assert_eq!(fw_cfg.data_offset, 0);
+        }
+        assert_eq!(buff, [0; 8]);
+    }
+
+    #[test]
+    fn test_register_writing_select_resets_internal_cursor() {
+        let mut fw_cfg = FwCfg::new(GuestMemoryAtomic::new(GuestMemory::default()), None);
+        let payload_bytes = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+        let content = FwCfgContent::Bytes(payload_bytes.to_vec());
+        let cfg_item = FwCfgItem {
+            name: "payload".to_string(),
+            content,
+        };
+        fw_cfg.add_item(cfg_item).unwrap();
+
+        // Read the same bytes twice, demonstrating that we can reset the cursor by selecting a new item.
+        for _ in 0..2 {
+            fw_cfg.write(0, FW_CFG_SELECTOR_OFFSET, &FW_CFG_FILE_FIRST.to_le_bytes());
+            assert_eq!(fw_cfg.data_offset, 0);
+            let mut buffer = [0xEF_u8; 6];
+            const MAX_INDEX: usize = 4;
+            for (index, byte) in buffer.iter_mut().enumerate().take(MAX_INDEX) {
+                fw_cfg.read(0, FW_CFG_DATA_OFFSET, byte.as_mut_bytes());
+                assert_eq!(fw_cfg.data_offset as usize, index + 1);
+            }
+            assert_eq!(buffer[..MAX_INDEX], payload_bytes[..MAX_INDEX]);
+            assert_eq!(buffer[MAX_INDEX..], [0xEF; 2]);
+            assert_eq!(fw_cfg.data_offset, MAX_INDEX as u32);
+        }
     }
 }
