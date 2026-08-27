@@ -1252,6 +1252,7 @@ impl Vm {
                 .transpose()
                 .map_err(Error::FwCfgInvalidUuid)?
                 .unwrap_or_else(Uuid::nil),
+            ram_size: config.memory.size,
         };
 
         let fw_cfg = self
