@@ -342,6 +342,10 @@ pub enum Error {
         "Number of vCPUs cannot be represented with fw_cfg. {0} exceed the maximum count of 65535"
     )]
     FwCfgCannotRepresentNumVCpus(u32),
+
+    #[cfg(all(feature = "fw_cfg", target_arch = "x86_64"))]
+    #[error("APIC limit cannot be represented with fw_cfg. {0} exceed the maximum of 65535")]
+    FwCfgCannotRepresentNumMaxVCpus(u32),
 }
 pub type Result<T> = result::Result<T, Error>;
 
@@ -1252,6 +1256,20 @@ impl Vm {
             .try_into()
             .map_err(|_| Error::FwCfgCannotRepresentNumVCpus(config.cpus.boot_vcpus))?;
 
+        #[cfg(target_arch = "x86_64")]
+        // With an explicit topology, `max_apic_id()` is inclusive; otherwise `max_vcpus` is
+        // already exclusive. Add one for an explicit topology to obtain an exclusive limit.
+        let apic_limit = {
+            let max_apic_id = config.max_apic_id();
+            if config.cpus.topology.is_some() {
+                max_apic_id
+                    .checked_add(1)
+                    .ok_or(Error::FwCfgCannotRepresentNumMaxVCpus(max_apic_id))?
+            } else {
+                max_apic_id
+            }
+        };
+
         let init = FwCfgInitParams {
             cmdline: cmdline_option,
             kernel: kernel_option,
@@ -1268,6 +1286,9 @@ impl Vm {
             ram_size: config.memory.size,
             no_graphics: true,
             nb_cpus,
+            #[cfg(target_arch = "x86_64")]
+            max_cpus: u16::try_from(apic_limit)
+                .map_err(|_| Error::FwCfgCannotRepresentNumMaxVCpus(apic_limit))?,
         };
 
         let fw_cfg = self
