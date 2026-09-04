@@ -2433,27 +2433,27 @@ impl FwCfgConfig {
         let e820 = parser
             .convert::<Toggle>("e820")
             .map_err(Error::ParseFwCfgItem)?
-            .unwrap_or(Toggle(cfg!(target_arch = "x86_64")))
+            .unwrap_or(Toggle(false))
             .0;
         let kernel = parser
             .convert::<Toggle>("kernel")
             .map_err(Error::ParseFwCfgItem)?
-            .unwrap_or(Toggle(true))
+            .unwrap_or(Toggle(false))
             .0;
         let cmdline = parser
             .convert::<Toggle>("cmdline")
             .map_err(Error::ParseFwCfgItem)?
-            .unwrap_or(Toggle(true))
+            .unwrap_or(Toggle(false))
             .0;
         let initramfs = parser
             .convert::<Toggle>("initramfs")
             .map_err(Error::ParseFwCfgItem)?
-            .unwrap_or(Toggle(true))
+            .unwrap_or(Toggle(false))
             .0;
         let acpi_tables = parser
             .convert::<Toggle>("acpi_table")
             .map_err(Error::ParseFwCfgItem)?
-            .unwrap_or(Toggle(true))
+            .unwrap_or(Toggle(false))
             .0;
         let items = if parser.is_set("items") {
             Some(
@@ -2475,6 +2475,7 @@ impl FwCfgConfig {
             items,
         })
     }
+
     pub fn validate(&self, payload: &PayloadConfig) -> result::Result<(), PayloadConfigError> {
         if self.kernel && payload.kernel.is_none() {
             return Err(PayloadConfigError::FwCfgMissingKernel);
@@ -7964,6 +7965,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                 payload.firmware = Some(PathBuf::from("/path/to/firmware"));
                 payload.cmdline = Some("console=hvc0".to_string());
                 payload.fw_cfg_config = Some(FwCfgConfig {
+                    kernel: true,
                     initramfs: false,
                     ..Default::default()
                 });
@@ -9038,6 +9040,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     kernel: false,
                     cmdline: false,
                     initramfs: false,
+                    acpi_tables: true,
                     ..Default::default()
                 });
             }
