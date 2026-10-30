@@ -704,12 +704,13 @@ jobs:
         continue-on-error: true
         run: ./scripts/summarize-coverage.py coverage.info >> "$GITHUB_STEP_SUMMARY"
       - *cancel-run-on-failure
-  # PR-only: delay integration testing until the build and quality gates pass.
-  integration-x86-64-pr:
-    name: integration-x86-64-pr
-    needs: [preflight, dco, quality, build]
-    if: >-
-      github.event_name == 'pull_request' && needs.preflight.outputs.full == 'true' && needs.dco.result == 'success' && needs.quality.result == 'success' && needs.build.result == 'success'
+  # MQ and dev branch pushes start all four matrix entries after preflight, in
+  # parallel with the build and quality jobs.
+  integration-x86-64-mq:
+    name: integration-x86-64-mq
+    needs: [preflight]
+    if: &mq-if >-
+      (github.event_name == 'merge_group' || github.event_name == 'push') && needs.preflight.outputs.full == 'true'
     timeout-minutes: 80
     env:
       # Our runner has 16 cores (nproc). Run one test per core.
@@ -719,6 +720,9 @@ jobs:
       matrix:
         include:
           - {runner: garm-noble, libc: gnu}
+          - {runner: garm-noble, libc: musl}
+          - {runner: garm-noble-amd, libc: gnu}
+          - {runner: garm-noble-amd, libc: musl}
     # format() because `${{ matrix.runner }}-16` is not valid in runs-on.
     runs-on: ${{ format('{0}-16', matrix.runner) }}
     steps: &integration-x86-64-steps
@@ -746,28 +750,6 @@ jobs:
         timeout-minutes: 60
         run: scripts/dev_cli.sh tests --integration --ci --libc ${{ matrix.libc }}
       - *cancel-run-on-failure
-  # MQ and dev branch pushes start all four matrix entries after preflight, in
-  # parallel with the build and quality jobs. The PR job keeps existing gates.
-  integration-x86-64-mq:
-    name: integration-x86-64-mq
-    needs: [preflight]
-    if: &mq-if >-
-      (github.event_name == 'merge_group' || github.event_name == 'push') && needs.preflight.outputs.full == 'true'
-    timeout-minutes: 80
-    env:
-      # Our runner has 16 cores (nproc). Run one test per core.
-      PARALLEL_INTEGRATION_TESTS_NUM: 16
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {runner: garm-noble, libc: gnu}
-          - {runner: garm-noble, libc: musl}
-          - {runner: garm-noble-amd, libc: gnu}
-          - {runner: garm-noble-amd, libc: musl}
-    # format() because `${{ matrix.runner }}-16` is not valid in runs-on.
-    runs-on: ${{ format('{0}-16', matrix.runner) }}
-    steps: *integration-x86-64-steps
 # Disabled for maintenance
 #  integration-arm64:
 #    name: integration-arm64
@@ -1100,7 +1082,6 @@ jobs:
 #      - integration-mshv-x86-64
       - integration-windows
       - integration-x86-64-mq
-      - integration-x86-64-pr
       - openapi
       - package-consistency
       - preflight
