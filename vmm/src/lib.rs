@@ -86,7 +86,10 @@ pub mod console_devices;
 #[cfg(all(target_arch = "x86_64", feature = "guest_debug"))]
 mod coredump;
 pub mod cpu;
-#[cfg(feature = "sev_snp")]
+#[cfg(any(
+    all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+    all(feature = "kvm", feature = "tdx")
+))]
 mod cvm;
 pub mod device_manager;
 pub mod device_tree;

@@ -146,7 +146,10 @@ use crate::cpu::{
     ACPI_CPU_HOTPLUG_CONTROLLER_SNAPSHOT_ID, AcpiCpuHotplugController, CPU_MANAGER_ACPI_SIZE,
     CpuManager,
 };
-#[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
+#[cfg(any(
+    all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+    all(feature = "kvm", feature = "tdx")
+))]
 use crate::cvm::shared_page_tracker::CvmSharedPageTracker;
 use crate::device_tree::{DeviceNode, DeviceTree};
 use crate::interrupt::{LegacyUserspaceInterruptManager, MsiInterruptManager};
@@ -590,10 +593,13 @@ pub enum DeviceManagerError {
     #[error("Failed to remove DMA mapping handler from virtio-mem device")]
     RemoveDmaMappingHandlerVirtioMem(#[source] mem::Error),
 
-    /// Failed to add a DMA mapping handler to the SEV-SNP shared-page tracker.
-    #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-    #[error("Failed to add DMA mapping handler to SEV-SNP shared-page tracker")]
-    AddDmaMappingHandlerSevSnp(#[source] ExternalDmaMappingError),
+    /// Failed to add a DMA mapping handler to the CVM shared-page tracker.
+    #[cfg(any(
+        all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+        all(feature = "kvm", feature = "tdx")
+    ))]
+    #[error("Failed to add DMA mapping handler to CVM shared-page tracker")]
+    AddDmaMappingHandlerCvm(#[source] ExternalDmaMappingError),
 
     /// Failed to create vfio-user client
     #[error("Failed to create vfio-user client")]
@@ -611,10 +617,13 @@ pub enum DeviceManagerError {
     #[error("Failed to DMA map VFIO user device")]
     VfioUserDmaMap(#[source] ExternalDmaMappingError),
 
-    /// vfio-user cannot be hot-added while SEV-SNP shared-page tracking is active
-    #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-    #[error("Cannot hot-add a vfio-user device while SEV-SNP shared-page tracking is active")]
-    VfioUserHotplugSevSnpTracker,
+    /// vfio-user cannot be hot-added while CVM shared-page tracking is active
+    #[cfg(any(
+        all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+        all(feature = "kvm", feature = "tdx")
+    ))]
+    #[error("Cannot hot-add a vfio-user device while CVM shared-page tracking is active")]
+    VfioUserHotplugCvmTracker,
 
     /// Cannot duplicate file descriptor
     #[error("Cannot duplicate file descriptor")]
@@ -1298,9 +1307,12 @@ pub struct DeviceManager {
 
     mmio_regions: Arc<Mutex<Vec<VfioBar>>>,
 
-    // Track shared pages for SEV-SNP VFIO
-    #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-    sev_snp_shared_page_tracker: Option<Arc<CvmSharedPageTracker>>,
+    // Track shared pages for CVM VFIO
+    #[cfg(any(
+        all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+        all(feature = "kvm", feature = "tdx")
+    ))]
+    cvm_shared_page_tracker: Option<Arc<CvmSharedPageTracker>>,
 
     #[cfg(feature = "fw_cfg")]
     fw_cfg: Option<Arc<Mutex<FwCfg>>>,
@@ -1593,8 +1605,11 @@ impl DeviceManager {
             rate_limit_groups.insert(rate_limit_group_cfg.id.clone(), Arc::new(rate_limit_group));
         }
 
-        #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-        let sev_snp_shared_page_tracker = Self::create_sev_snp_shared_page_tracker(
+        #[cfg(any(
+            all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+            all(feature = "kvm", feature = "tdx")
+        ))]
+        let cvm_shared_page_tracker = Self::create_cvm_shared_page_tracker(
             &address_manager,
             &config,
             &cpu_manager,
@@ -1659,8 +1674,11 @@ impl DeviceManager {
             acpi_platform_addresses: AcpiPlatformAddresses::default(),
             rate_limit_groups,
             mmio_regions: Arc::new(Mutex::new(Vec::new())),
-            #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-            sev_snp_shared_page_tracker,
+            #[cfg(any(
+                all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+                all(feature = "kvm", feature = "tdx")
+            ))]
+            cvm_shared_page_tracker,
             #[cfg(feature = "fw_cfg")]
             fw_cfg: None,
             #[cfg(feature = "ivshmem")]
@@ -4783,13 +4801,16 @@ impl DeviceManager {
         if needs_dma_mapping {
             let vfio_mapping = &vfio_context.dma_mapping;
 
-            #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-            let static_map_all_ram = match self.sev_snp_shared_page_tracker.as_ref() {
+            #[cfg(any(
+                all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+                all(feature = "kvm", feature = "tdx")
+            ))]
+            let static_map_all_ram = match self.cvm_shared_page_tracker.as_ref() {
                 // Confidential VM over iommufd supports shared/private tracking.
                 Some(tracker) => {
                     tracker
                         .add_dma_mapping_handler(vfio_mapping)
-                        .map_err(DeviceManagerError::AddDmaMappingHandlerSevSnp)?;
+                        .map_err(DeviceManagerError::AddDmaMappingHandlerCvm)?;
                     false
                 }
                 None => {
@@ -4806,7 +4827,10 @@ impl DeviceManager {
                     true
                 }
             };
-            #[cfg(not(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg")))]
+            #[cfg(not(any(
+                all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+                all(feature = "kvm", feature = "tdx")
+            )))]
             let static_map_all_ram = true;
 
             if static_map_all_ram {
@@ -5608,9 +5632,12 @@ impl DeviceManager {
             ));
         }
 
-        #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-        if self.sev_snp_shared_page_tracker.is_some() {
-            return Err(DeviceManagerError::VfioUserHotplugSevSnpTracker);
+        #[cfg(any(
+            all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+            all(feature = "kvm", feature = "tdx")
+        ))]
+        if self.cvm_shared_page_tracker.is_some() {
+            return Err(DeviceManagerError::VfioUserHotplugCvmTracker);
         }
 
         let (bdf, device_name) = self.add_vfio_user_device(device_cfg, None)?;
@@ -6224,8 +6251,11 @@ impl DeviceManager {
         &self.acpi_platform_addresses
     }
 
-    #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
-    fn create_sev_snp_shared_page_tracker(
+    #[cfg(any(
+        all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"),
+        all(feature = "kvm", feature = "tdx")
+    ))]
+    fn create_cvm_shared_page_tracker(
         address_manager: &Arc<AddressManager>,
         config: &Arc<Mutex<VmConfig>>,
         cpu_manager: &Arc<Mutex<CpuManager>>,
