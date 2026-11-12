@@ -2523,20 +2523,6 @@ impl ConsoleOutput {
             ConsoleOutput::Tty
         } else if parser.is_set("null") {
             ConsoleOutput::Null
-        } else if parser.is_set("file") {
-            let file = parser
-                .get("file")
-                .ok_or(Error::Validation(ValidationError::ConsoleFileMissing))?;
-            ConsoleOutput::File {
-                file: PathBuf::from(file),
-            }
-        } else if parser.is_set("socket") {
-            let socket = parser
-                .get("socket")
-                .ok_or(Error::Validation(ValidationError::ConsoleSocketPathMissing))?;
-            ConsoleOutput::Socket {
-                socket: PathBuf::from(socket),
-            }
         } else if parser.is_set("tcp") {
             let address = parser
                 .get("tcp")
@@ -2557,6 +2543,21 @@ impl ConsoleOutput {
                         .map_err(|source| Error::ResolveConsoleTcpAddress { address, source })?,
                     server,
                 },
+                file: parser.get("file").map(PathBuf::from),
+            }
+        } else if parser.is_set("file") {
+            let file = parser
+                .get("file")
+                .ok_or(Error::Validation(ValidationError::ConsoleFileMissing))?;
+            ConsoleOutput::File {
+                file: PathBuf::from(file),
+            }
+        } else if parser.is_set("socket") {
+            let socket = parser
+                .get("socket")
+                .ok_or(Error::Validation(ValidationError::ConsoleSocketPathMissing))?;
+            ConsoleOutput::Socket {
+                socket: PathBuf::from(socket),
             }
         } else {
             return Err(Error::ParseConsoleInvalidModeGiven);
@@ -2572,7 +2573,7 @@ impl ConsoleOutput {
     }
 
     pub fn validate(&self) -> ValidationResult<()> {
-        if let ConsoleOutput::Tcp { tcp } = self {
+        if let ConsoleOutput::Tcp { tcp, .. } = self {
             if !tcp.server {
                 return Err(ValidationError::ConsoleTcpClientUnsupported);
             }
@@ -2615,12 +2616,13 @@ impl ConsoleOutput {
             (None, Some(socket), None) => Self::Socket {
                 socket: PathBuf::from(socket),
             },
-            (None, None, Some(address)) => Self::Tcp {
+            (maybe_file, None, Some(address)) => Self::Tcp {
                 tcp: TcpConsoleConfig {
                     address: parse_tcp_address(&address)
                         .map_err(|source| Error::ResolveConsoleTcpAddress { address, source })?,
                     server: true,
                 },
+                file: maybe_file.map(PathBuf::from),
             },
             _ => {
                 return Err(Error::Validation(
@@ -3144,8 +3146,10 @@ impl RestoreConfig {
         memory_restore_mode=copy|ondemand|ondemand_no_background_fetch_pages|copyonwrite,\
         external_fds=[net(<id>)@[<fd>,...],vfio(<id>)@[<fd>],iommu@[<fd>]],resume=true|false,\
         zone_updates=<list_of_updates>,\
-        serial_file=<path>|serial_socket=<path>|serial_tcp=<ip>:<port>,\
-        console_file=<path>|console_socket=<path>|console_tcp=<ip>:<port>\"\n\
+        serial_file=<path>|serial_socket=<path>|serial_tcp=<ip>:<port>\
+        [,serial_file=<log_path>],\
+        console_file=<path>|console_socket=<path>|console_tcp=<ip>:<port>\
+        [,console_file=<log_path>]\"\n\
         \n`source_url` should be a valid URL (e.g file:///foo/bar or tcp://192.168.1.10/foo)\
         \n`prefault` controls eager prefaulting for the copy-based restore path \
         (disabled by default)\
@@ -6213,6 +6217,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     address: "127.0.0.1:4444".parse().unwrap(),
                     server: true,
                 },
+                file: None,
             }
         );
         assert_eq!(
@@ -6222,6 +6227,17 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     address: "[::1]:4444".parse().unwrap(),
                     server: true,
                 },
+                file: None,
+            }
+        );
+        assert_eq!(
+            SerialConfig::parse("tcp=127.0.0.1:4444,file=/tmp/serial.log")?.output,
+            ConsoleOutput::Tcp {
+                tcp: TcpConsoleConfig {
+                    address: "127.0.0.1:4444".parse().unwrap(),
+                    server: true,
+                },
+                file: Some(PathBuf::from("/tmp/serial.log")),
             }
         );
         SerialConfig::parse("tcp=localhost:4444").unwrap_err();
@@ -6232,7 +6248,8 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             assert!(matches!(
                 serial.output,
                 ConsoleOutput::Tcp {
-                    tcp: TcpConsoleConfig { server: true, .. }
+                    tcp: TcpConsoleConfig { server: true, .. },
+                    ..
                 }
             ));
             serial.validate().unwrap();
@@ -6286,6 +6303,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     address: "127.0.0.1:4444".parse().unwrap(),
                     server: true,
                 },
+                file: None,
             })
         );
 
@@ -6293,12 +6311,16 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
         assert_eq!(parse("console_tcp=127.0.0.1:4444", "serial").unwrap(), None);
         // Two outputs for different consoles are fine, two for one are not.
         parse("serial_file=/tmp/a,console_file=/tmp/b", "serial").unwrap();
-        assert!(matches!(
-            parse("serial_file=/tmp/a,serial_tcp=127.0.0.1:4444", "serial"),
-            Err(Error::Validation(
-                ValidationError::ConsoleOutputUpdateAmbiguous(_)
-            ))
-        ));
+        assert_eq!(
+            parse("serial_file=/tmp/a,serial_tcp=127.0.0.1:4444", "serial").unwrap(),
+            Some(ConsoleOutput::Tcp {
+                tcp: TcpConsoleConfig {
+                    address: "127.0.0.1:4444".parse().unwrap(),
+                    server: true,
+                },
+                file: Some(PathBuf::from("/tmp/a")),
+            })
+        );
         assert!(matches!(
             parse("serial_tcp=localhost:4444", "serial"),
             Err(Error::ResolveConsoleTcpAddress { .. })
@@ -6326,6 +6348,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                 address: address.parse().unwrap(),
                 server: true,
             },
+            file: None,
         };
         let file = ConsoleOutput::File {
             file: PathBuf::from("/tmp/console.log"),
@@ -6369,6 +6392,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     address: "127.0.0.1:4444".parse().unwrap(),
                     server: true,
                 },
+                file: None,
             },
             ConsoleOutput::Null,
         ];
@@ -6437,6 +6461,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                 address: "127.0.0.1:4444".parse().unwrap(),
                 server: true,
             },
+            file: None,
         };
         assert_eq!(serial.output, expected);
         assert_eq!(console.output, expected);
@@ -6508,7 +6533,21 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     "mode": "Tcp",
                     "tcp": { "address": "127.0.0.1:4444", "server": true }
                 }),
-                ConsoleOutput::Tcp { tcp },
+                ConsoleOutput::Tcp {
+                    tcp: tcp.clone(),
+                    file: None,
+                },
+            ),
+            (
+                serde_json::json!({
+                    "mode": "Tcp",
+                    "tcp": { "address": "127.0.0.1:4444", "server": true },
+                    "file": "/tmp/console.log"
+                }),
+                ConsoleOutput::Tcp {
+                    tcp,
+                    file: Some(PathBuf::from("/tmp/console.log")),
+                },
             ),
             (serde_json::json!({ "mode": "Null" }), ConsoleOutput::Null),
         ];
@@ -7175,6 +7214,7 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
                     address: "127.0.0.1:4444".parse().unwrap(),
                     server: true,
                 },
+                file: None,
             })
         );
         assert_eq!(
