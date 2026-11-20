@@ -22,7 +22,7 @@ use std::os::unix::io::AsRawFd;
 use std::process;
 #[cfg(any(target_arch = "aarch64", target_arch = "riscv64"))]
 use std::sync::Mutex;
-#[cfg(feature = "sev_snp")]
+#[cfg(any(feature = "tdx", feature = "sev_snp"))]
 use std::sync::OnceLock;
 #[cfg(target_arch = "x86_64")]
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +39,7 @@ use igvm::snp_defs::{SevSelector, SevVmsa};
 use kvm_bindings::fam_wrappers::KvmIrqRouting;
 use kvm_bindings::kvm_create_guest_memfd;
 use kvm_ioctls::{IoEventAddress as KvmIoEventAddress, NoDatamatch, VcpuFd, VmFd};
-#[cfg(feature = "sev_snp")]
+#[cfg(any(feature = "sev_snp", feature = "tdx"))]
 use log::debug;
 #[cfg(target_arch = "x86_64")]
 use log::warn;
@@ -177,7 +177,7 @@ const KVM_CAP_ARM_EL2: u32 = 240;
 #[cfg(target_arch = "x86_64")]
 const INVALID_GPA: u64 = u64::MAX;
 
-#[cfg(feature = "sev_snp")]
+#[cfg(any(feature = "sev_snp", feature = "tdx"))]
 // https://docs.kernel.org/virt/kvm/x86/hypercalls.html#kvm-hc-map-gpa-range
 const KVM_HC_MAP_GPA_RANGE: u64 = 12;
 
@@ -201,9 +201,11 @@ ioctl_iow_nr!(
 #[cfg(target_arch = "x86_64")]
 const SHSTK_ECX_BIT: u8 = 7; // CET shadow stack, CPUID leaf 7 subleaf 0 ECX
 
-#[cfg(feature = "sev_snp")]
-use igvm_defs::PAGE_SIZE_4K;
 #[cfg(any(feature = "tdx", feature = "sev_snp"))]
+use igvm_defs::PAGE_SIZE_4K;
+#[cfg(feature = "tdx")]
+use kvm_bindings::KVM_X86_TDX_VM;
+#[cfg(any(feature = "sev_snp", feature = "tdx"))]
 use kvm_bindings::{KVM_MEMORY_ATTRIBUTE_PRIVATE, kvm_memory_attributes};
 #[cfg(feature = "sev_snp")]
 use kvm_bindings::{KVM_X86_SNP_VM, kvm_segment as Segment};
@@ -450,13 +452,13 @@ impl From<IrqRoutingEntry> for kvm_irq_routing_entry {
 }
 
 struct KvmMemorySlot {
-    #[cfg_attr(not(feature = "sev_snp"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "sev_snp", feature = "tdx")), expect(dead_code))]
     guest_memfd: OwnedFd,
-    #[cfg_attr(not(feature = "sev_snp"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "sev_snp", feature = "tdx")), expect(dead_code))]
     guest_phys_addr: u64,
-    #[cfg_attr(not(feature = "sev_snp"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "sev_snp", feature = "tdx")), expect(dead_code))]
     memory_size: u64,
-    #[cfg_attr(not(feature = "sev_snp"), expect(dead_code))]
+    #[cfg_attr(not(any(feature = "sev_snp", feature = "tdx")), expect(dead_code))]
     userspace_addr: u64,
 }
 
@@ -480,7 +482,7 @@ pub struct KvmVm {
     #[cfg(feature = "sev_snp")]
     snp_guest_policy: OnceLock<u64>,
     memory_slots: Option<Arc<RwLock<HashMap<u32, KvmMemorySlot>>>>,
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     memory_conversion_handler: Arc<OnceLock<Arc<dyn vm::MemoryConversionHandler>>>,
 }
 
@@ -584,7 +586,7 @@ impl KvmVm {
 /// let vm = hypervisor.create_vm(HypervisorVmConfig::default()).expect("new VM fd creation failed");
 /// ```
 impl vm::Vm for KvmVm {
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     fn register_memory_conversion_handler(&self, handler: Arc<dyn vm::MemoryConversionHandler>) {
         self.memory_conversion_handler
             .set(handler)
@@ -811,9 +813,9 @@ impl vm::Vm for KvmVm {
             has_xcrs: self.check_extension(Cap::Xcrs),
             #[cfg(target_arch = "x86_64")]
             vm_fd: Arc::clone(&self.fd),
-            #[cfg(feature = "sev_snp")]
+            #[cfg(any(feature = "sev_snp", feature = "tdx"))]
             memory_slots: self.memory_slots.clone(),
-            #[cfg(feature = "sev_snp")]
+            #[cfg(any(feature = "sev_snp", feature = "tdx"))]
             memory_conversion_handler: Arc::clone(&self.memory_conversion_handler),
         };
         Ok(Box::new(vcpu))
@@ -1462,7 +1464,7 @@ impl KvmHypervisor {
         }
     }
 
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     // Activates the KVM_HC_MAP_GPA_RANGE hypercall after ensuring KVM supports it.
     fn activate_map_gpa_hc(&self, fd: &VmFd) -> hypervisor::Result<()> {
         let mask = self.kvm.check_extension_int(Cap::ExitHypercall);
@@ -1624,6 +1626,11 @@ impl hypervisor::Hypervisor for KvmHypervisor {
                 }
             };
 
+            #[cfg(feature = "tdx")]
+            if vm_type == KVM_X86_TDX_VM as u64 {
+                self.activate_map_gpa_hc(&fd)?;
+            }
+
             Ok(Arc::new(KvmVm {
                 fd: Arc::new(fd),
                 msrs,
@@ -1632,7 +1639,7 @@ impl hypervisor::Hypervisor for KvmHypervisor {
                 #[cfg(feature = "sev_snp")]
                 snp_guest_policy: OnceLock::new(),
                 memory_slots,
-                #[cfg(feature = "sev_snp")]
+                #[cfg(any(feature = "sev_snp", feature = "tdx"))]
                 memory_conversion_handler: Arc::new(OnceLock::new()),
             }))
         }
@@ -1771,13 +1778,13 @@ pub struct KvmVcpu {
     has_xcrs: bool,
     #[cfg(target_arch = "x86_64")]
     vm_fd: Arc<VmFd>,
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     memory_slots: Option<Arc<RwLock<HashMap<u32, KvmMemorySlot>>>>,
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     memory_conversion_handler: Arc<OnceLock<Arc<dyn vm::MemoryConversionHandler>>>,
 }
 
-#[cfg(feature = "sev_snp")]
+#[cfg(any(feature = "sev_snp", feature = "tdx"))]
 impl KvmVcpu {
     /// Returns the range size in bytes if guest_memfd slots cover it fully. Returns None if no slot
     /// overlaps the range. Rejects partial overlap.
@@ -2497,7 +2504,7 @@ impl cpu::Vcpu for KvmVcpu {
                 }
                 VcpuExit::Hyperv => Ok(cpu::VmExit::Hyperv),
                 VcpuExit::Debug(_) => Ok(cpu::VmExit::Debug),
-                #[cfg(feature = "sev_snp")]
+                #[cfg(any(feature = "sev_snp", feature = "tdx"))]
                 VcpuExit::Hypercall(hypercall) => {
                     // 4th bit of attributes argument is encrypted page bit
                     match hypercall.nr {
@@ -3922,7 +3929,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "tdx", feature = "sev_snp"))]
     fn test_validate_gpa_range() {
         use super::*;
 
