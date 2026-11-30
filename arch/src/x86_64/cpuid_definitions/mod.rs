@@ -61,6 +61,20 @@ impl ValueDefinitions {
         // Note that this function is only called within this module, at compile time, hence it is fine to have some
         // additional sanity checks such as the following assert.
         assert!(cpuid_descriptions.len() <= 32);
+        // Each bit may belong to at most one definition, otherwise one
+        // definition silently overrides another.
+        let mut i = 0;
+        while i < cpuid_descriptions.len() {
+            let (start, end) = cpuid_descriptions[i].bits_range;
+            assert!(start <= end && end < 32);
+            let mut j = i + 1;
+            while j < cpuid_descriptions.len() {
+                let (other_start, other_end) = cpuid_descriptions[j].bits_range;
+                assert!(end < other_start || other_end < start);
+                j += 1;
+            }
+            i += 1;
+        }
         Self(cpuid_descriptions)
     }
     /// Converts this into a slice representation. This is the only way to read values of this type.
@@ -94,6 +108,26 @@ pub struct CpuidDefinitions<const NUM_PARAMETERS: usize>(
 );
 
 impl<const NUM_PARAMETERS: usize> CpuidDefinitions<NUM_PARAMETERS> {
+    /// Constructor rejecting definitions of the same register with overlapping sub-leaves, of
+    /// which only the first one would be used.
+    const fn new(definitions: [(Parameters, ValueDefinitions); NUM_PARAMETERS]) -> Self {
+        let mut i = 0;
+        while i < NUM_PARAMETERS {
+            let a = &definitions[i].0;
+            let mut j = i + 1;
+            while j < NUM_PARAMETERS {
+                let b = &definitions[j].0;
+                let same_register = a.leaf == b.leaf && (a.register as u8) == (b.register as u8);
+                let overlapping_sub_leaves = *a.sub_leaf.start() <= *b.sub_leaf.end()
+                    && *b.sub_leaf.start() <= *a.sub_leaf.end();
+                assert!(!(same_register && overlapping_sub_leaves));
+                j += 1;
+            }
+            i += 1;
+        }
+        Self(definitions)
+    }
+
     pub const fn as_slice(&self) -> &[(Parameters, ValueDefinitions); NUM_PARAMETERS] {
         &self.0
     }

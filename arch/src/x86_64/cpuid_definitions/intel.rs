@@ -40,7 +40,7 @@ use super::{
 /// aforementioned Intel manual. Finally we decided on a [`ProfilePolicy`] to be set for every
 /// single [`ValueDefinition`] and manually appended those.
 pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
-    CpuidDefinitions([
+    CpuidDefinitions::new([
         // =========================================================================================
         //                           Basic CPUID Information
         // =========================================================================================

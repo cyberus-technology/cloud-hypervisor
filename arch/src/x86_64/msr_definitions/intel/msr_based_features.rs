@@ -58,7 +58,7 @@ impl RegisterAddress {
 /// In order to make sure that this is taken into account, the CPU profile generation tool will error when this is detected. The person
 /// attempting to create a new CPU profile should then update this table accordingly and try again.
 pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
-    MsrDefinitions([
+    MsrDefinitions::new([
         (
             RegisterAddress::IA32_BIOS_SIGN_ID,
             ValueDefinitions::new(&[

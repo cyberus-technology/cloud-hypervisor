@@ -16,7 +16,7 @@ use crate::x86_64::cpuid_definitions::{
 ///
 /// See https://www.kernel.org/doc/html/latest/virt/kvm/x86/cpuid.html
 pub const KVM_CPUID_DEFINITIONS: CpuidDefinitions<6> = const {
-    CpuidDefinitions([
+    CpuidDefinitions::new([
         //=====================================================================
         //                        KVM CPUID Signature
         // ===================================================================

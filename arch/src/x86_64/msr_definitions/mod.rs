@@ -69,6 +69,20 @@ impl ValueDefinitions {
         // Note that this function is only called within this module, at compile time, hence it is fine to have some
         // additional sanity checks such as the following assert.
         assert!(msr_descriptions.len() <= 64);
+        // Each bit may belong to at most one definition, otherwise one
+        // definition silently overrides another.
+        let mut i = 0;
+        while i < msr_descriptions.len() {
+            let (start, end) = msr_descriptions[i].bits_range;
+            assert!(start <= end && end < 64);
+            let mut j = i + 1;
+            while j < msr_descriptions.len() {
+                let (other_start, other_end) = msr_descriptions[j].bits_range;
+                assert!(end < other_start || other_end < start);
+                j += 1;
+            }
+            i += 1;
+        }
         Self(msr_descriptions)
     }
     /// Converts this into a slice representation. This is the only way to read values of this type.
@@ -83,6 +97,20 @@ impl ValueDefinitions {
 pub struct MsrDefinitions<const NUM: usize>([(RegisterAddress, ValueDefinitions); NUM]);
 
 impl<const NUM: usize> MsrDefinitions<NUM> {
+    /// Constructor rejecting duplicate MSRs, of which only the first one would be used.
+    const fn new(definitions: [(RegisterAddress, ValueDefinitions); NUM]) -> Self {
+        let mut i = 0;
+        while i < NUM {
+            let mut j = i + 1;
+            while j < NUM {
+                assert!(definitions[i].0.0 != definitions[j].0.0);
+                j += 1;
+            }
+            i += 1;
+        }
+        Self(definitions)
+    }
+
     pub const fn as_slice(&self) -> &[(RegisterAddress, ValueDefinitions); NUM] {
         &self.0
     }
