@@ -4908,8 +4908,8 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
                 },
                 ValueDefinition {
                     short: "avx_10_lengths",
-                    description: "Reserved at 111",
-                    bits_range: (0, 7),
+                    description: "Reserved at 111: always 111b if AVX10 is supported (formerly the supported vector lengths)",
+                    bits_range: (16, 18),
                     policy: ProfilePolicy::Inherit,
                 },
             ]),
