@@ -2325,11 +2325,12 @@ pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
                       bits_range: (46, 46),
                       policy: ProfilePolicy::Inherit
                   },
+                  // SGX is hidden, see CPUID.7.0:EBX[2]
                   ValueDefinition {
                       short:"ALLOWED_ONE_ENABLE_ENCLS_EXITING",
                       description: "See Intel SDM Vol.3C Section 26.6.2 Table 26-7. (Definitions of Secondary Processor-Based VM-Execution Controls)",
                       bits_range: (47, 47),
-                      policy: ProfilePolicy::Inherit
+                      policy: ProfilePolicy::Static(0)
                   },
                   ValueDefinition {
                       short:"ALLOWED_ONE_RDSEED_EXITING",
@@ -2391,11 +2392,12 @@ pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
                       bits_range: (57, 57),
                       policy: ProfilePolicy::Inherit
                   },
+                  // WAITPKG is hidden, see CPUID.7.0:ECX[5]
                   ValueDefinition {
                       short:"ALLOWED_ONE_ENABLE_USER_WAIT_AND_PAUSE",
                       description: "See Intel SDM Vol.3C Section 26.6.2 Table 26-7. (Definitions of Secondary Processor-Based VM-Execution Controls)",
                       bits_range: (58, 58),
-                      policy: ProfilePolicy::Inherit
+                      policy: ProfilePolicy::Static(0)
                   },
                   ValueDefinition {
                       short:"ALLOWED_ONE_ENABLE_PCONFIG",
