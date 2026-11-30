@@ -75,11 +75,11 @@ fn arch_capabilities_compatible(
     // said mitigations, but that should be ensured by other CPUID and/or MSR value checks.
     const SUPERSET_MASK: u64 = RSBA_MASK | RRSBA_MASK;
 
-    // Bits 31 and 33..=61 are (currently) reserved
+    // Bits 31, 33..=61 and 63 are (currently) reserved
     const RESERVED_MASK: u64 = {
         let bits_0_to_61 = (1_u64 << 62) - 1;
         let bits_0_to_32 = (1_u64 << 33) - 1;
-        (bits_0_to_61 ^ bits_0_to_32) | (1 << 31)
+        (bits_0_to_61 ^ bits_0_to_32) | (1 << 31) | (1 << 63)
     };
 
     const SUBSET_MASK: u64 = !(SUPERSET_MASK | RESERVED_MASK);
@@ -302,6 +302,7 @@ mod tests {
         const RESERVED_ONE: u64 = 1 << 31;
         const RESERVED_TWO: u64 = 1 << 42;
         const RESERVED_THREE: u64 = 1 << 61;
+        const RESERVED_FOUR: u64 = 1 << 63;
         let sapphire_rapids_msr_value: u64 = 0x400000000c08e1eb;
         let with_reserved_bits = sapphire_rapids_msr_value | RESERVED_ONE | RESERVED_THREE;
         let with_other_reserved_bits = sapphire_rapids_msr_value | RESERVED_TWO;
@@ -320,6 +321,14 @@ mod tests {
             true,
             "Reserved 2",
             "Reserved 1",
+        ));
+
+        assert!(!arch_capabilities_compatible(
+            sapphire_rapids_msr_value,
+            sapphire_rapids_msr_value | RESERVED_FOUR,
+            true,
+            "Without bit 63",
+            "With bit 63",
         ));
     }
 }
