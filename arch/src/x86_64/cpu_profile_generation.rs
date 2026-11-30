@@ -262,6 +262,9 @@ fn generate_cpuid_profile_data_with<const N: usize, const M: usize>(
     serde_json::to_writer_pretty(&mut cpuid_data_file, &cpuid_profile_data)
         .context("Cpu profile generation failed: Could not serialize the generated cpuid profile data to the given writer")?;
     cpuid_data_file
+        .write_all(b"\n")
+        .context("CPU profile generation failed: Unable to write cpuid profile data")?;
+    cpuid_data_file
         .flush()
         .context("CPU profile generation failed: Unable to flush cpuid profile data")?;
     write_license_file(cpuid_license_file, "CPUID")
@@ -439,6 +442,9 @@ fn generate_msr_profile_data_with<'a, const N: usize>(
 
     serde_json::to_writer_pretty(&mut msr_data_file, &msr_profile_data)
         .context("Cpu profile generation failed: Could not serialize the generated MSR profile data to the given writer")?;
+    msr_data_file
+        .write_all(b"\n")
+        .context("CPU profile generation failed: Unable to write MSR profile data")?;
     msr_data_file
         .flush()
         .context("CPU profile generation failed: Unable to flush MSR profile data")?;
