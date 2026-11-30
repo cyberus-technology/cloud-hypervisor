@@ -39,7 +39,7 @@ use super::{
 /// a few of the short names and descriptions to be more inline with what is written in the
 /// aforementioned Intel manual. Finally we decided on a [`ProfilePolicy`] to be set for every
 /// single [`ValueDefinition`] and manually appended those.
-pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
+pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
     CpuidDefinitions([
         // =========================================================================================
         //                           Basic CPUID Information
@@ -1939,7 +1939,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
                 ValueDefinition {
                     short: "asymmetric-rdt-A",
                     description: "At least one logical processor supports Asymmetrical Intel RDT Allocation Capability",
-                    bits_range: (0, 0),
+                    bits_range: (1, 1),
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
@@ -2004,7 +2004,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
                 ValueDefinition {
                     short: "uiret_uif",
                     description: "If 1, UIRET sets UIF to the value of bit 1 of the RFLAGS image loaded from the stack",
-                    bits_range: (15, 15),
+                    bits_range: (17, 17),
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
@@ -4748,7 +4748,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
                 ValueDefinition {
                     short: "cntr",
                     description: "Counters group sub-groups general-purpose counters, fixed-function counters, and performance metrics are available",
-                    bits_range: (0, 7),
+                    bits_range: (4, 7),
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
@@ -4759,58 +4759,13 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<187> = const {
                 },
                 ValueDefinition {
                     short: "xer",
-                    description: "These bits correspond to XER group bits [55:49]",
-                    bits_range: (17, 23),
+                    description: "XER group bits [50:49] and bits [55:53] are available",
+                    bits_range: (16, 23),
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
-                    short: "grp",
-                    description: "If 1, the GRP group is available",
-                    bits_range: (29, 29),
-                    policy: ProfilePolicy::Static(0),
-                },
-                ValueDefinition {
-                    short: "aux",
-                    description: "If 1, the AUX group is available",
-                    bits_range: (30, 30),
-                    policy: ProfilePolicy::Static(0),
-                },
-            ]),
-        ),
-        (
-            Parameters {
-                leaf: 0x23,
-                sub_leaf: RangeInclusive::new(4, 4),
-                register: CpuidReg::EBX,
-            },
-            ValueDefinitions::new(&[
-                ValueDefinition {
-                    short: "allow_in_record",
-                    description: "If 1, indicates that the ALLOW_IN_RECORD bit is available in the IA32_PMC_GPn_CFG_C and IA32_PMC_FXm_CFG_C MSRs",
-                    bits_range: (3, 3),
-                    policy: ProfilePolicy::Static(0),
-                },
-                ValueDefinition {
-                    short: "cntr",
-                    description: "Counters group sub-groups general-purpose counters, fixed-function counters, and performance metrics are available",
-                    bits_range: (0, 7),
-                    policy: ProfilePolicy::Static(0),
-                },
-                ValueDefinition {
-                    short: "lbr",
-                    description: "LBR group and both bits [41:40] are available",
-                    bits_range: (8, 9),
-                    policy: ProfilePolicy::Static(0),
-                },
-                ValueDefinition {
-                    short: "xer",
-                    description: "These bits correspond to XER group bits [55:49]",
-                    bits_range: (17, 23),
-                    policy: ProfilePolicy::Static(0),
-                },
-                ValueDefinition {
-                    short: "grp",
-                    description: "If 1, the GRP group is available",
+                    short: "gpr",
+                    description: "If 1, the GPR group is available",
                     bits_range: (29, 29),
                     policy: ProfilePolicy::Static(0),
                 },
