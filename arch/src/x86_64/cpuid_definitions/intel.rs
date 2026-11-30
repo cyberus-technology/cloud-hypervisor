@@ -3270,10 +3270,13 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         ),
         // NOTE: Sub-leaves 17 & 18 are AMX related and we will alter the adjustments corresponding to
         // the policy declared here at runtime for those values.
+        //
+        // Sub-leaves 19 and above are left undefined and thus zeroed: the SDM reserves the
+        // corresponding XCR0 bits, and APX (19) is only described in the ISE manual.
         (
             Parameters {
                 leaf: 0xd,
-                sub_leaf: RangeInclusive::new(17, 63),
+                sub_leaf: RangeInclusive::new(17, 18),
                 register: CpuidReg::EAX,
             },
             ValueDefinitions::new(&[ValueDefinition {
@@ -3286,7 +3289,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         (
             Parameters {
                 leaf: 0xd,
-                sub_leaf: RangeInclusive::new(17, 63),
+                sub_leaf: RangeInclusive::new(17, 18),
                 register: CpuidReg::EBX,
             },
             ValueDefinitions::new(&[ValueDefinition {
@@ -3299,7 +3302,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         (
             Parameters {
                 leaf: 0xd,
-                sub_leaf: RangeInclusive::new(17, 63),
+                sub_leaf: RangeInclusive::new(17, 18),
                 register: CpuidReg::ECX,
             },
             ValueDefinitions::new(&[
@@ -3485,7 +3488,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                 short: "cat_cbm_len",
                 description: "L3_CAT capacity bitmask length, minus-one notation",
                 bits_range: (0, 4),
-                policy: ProfilePolicy::Passthrough,
+                policy: ProfilePolicy::Static(0),
             }]),
         ),
         (
@@ -3498,7 +3501,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                 short: "cat_units_bitmap",
                 description: "L3_CAT bitmap of allocation units",
                 bits_range: (0, 31),
-                policy: ProfilePolicy::Passthrough,
+                policy: ProfilePolicy::Static(0),
             }]),
         ),
         (
@@ -3556,7 +3559,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                 short: "cat_cbm_len",
                 description: "L2_CAT capacity bitmask length, minus-one notation",
                 bits_range: (0, 4),
-                policy: ProfilePolicy::Passthrough,
+                policy: ProfilePolicy::Static(0),
             }]),
         ),
         (
@@ -3569,7 +3572,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                 short: "cat_units_bitmap",
                 description: "L2_CAT bitmap of allocation units",
                 bits_range: (0, 31),
-                policy: ProfilePolicy::Passthrough,
+                policy: ProfilePolicy::Static(0),
             }]),
         ),
         (
