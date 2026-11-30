@@ -252,13 +252,15 @@ fn required_msr_updates(
         }
     }
 
-    // Our MSR snapshottable MSRs should consist of the MSR indices that are contained in the set of required MSRs and the feature MSRs to be set.
-    // The MSR indices/addresses in this vector will be a subset of `required`, but not necessarily an equality as required may contain MSRs
-    // that the hypervisor does not permit setting (e.g. various VMX CTLS, IA32_VMX_CR0_FIXED, IA32_VMX_CR4_FIXED).
+    // Snapshot every MSR the hypervisor lists, as the Host profile does.
+    // `required` is frozen when the profile is generated, so limiting the
+    // snapshot to it would silently drop MSRs that newer hypervisors save
+    // (e.g. IA32_DEBUGCTL since KVM 7.1). VMX MSRs only matter with nested
+    // virtualization.
     let mut snapshottable_msr_indices: Vec<u32> = msr_index_list
         .iter()
         .copied()
-        .filter(|msr| required.contains(msr))
+        .filter(|msr| nested || !VMX_FEATURE_MSR_RANGE.contains(msr))
         .chain(adjusted_feature_msrs.iter().map(|msr| msr.index))
         .collect();
     // Remove any duplicate entries
@@ -274,7 +276,9 @@ fn required_msr_updates(
 #[cfg(test)]
 mod tests {
     use hypervisor::arch::x86::MsrEntry;
-    use hypervisor::arch::x86::msr_index::{MSR_IA32_UCODE_REV, MSR_IA32_VMX_MISC};
+    use hypervisor::arch::x86::msr_index::{
+        MSR_IA32_DEBUGCTLMSR, MSR_IA32_TSC, MSR_IA32_UCODE_REV, MSR_IA32_VMX_MISC,
+    };
     use proptest::prelude::*;
 
     use super::{CpuIdEntry, CpuVendor, CpuidProfileData, CpuidReg, adjust_cpuid};
@@ -1245,6 +1249,21 @@ mod tests {
             &[MSR_IA32_UCODE_REV, MSR_IA32_VMX_MISC,][..],
             &required_updates.snapshottable_msr_indices
         );
+    }
+
+    // MSRs that the host saves but the profile does not list, for example
+    // ones a newer KVM started to save, must still be part of snapshots.
+    #[test]
+    fn snapshots_include_msrs_unknown_to_profile() {
+        let profile_data = MsrProfileData {
+            adjustments: Vec::new(),
+            required_msrs: vec![RegisterAddress(MSR_IA32_TSC)],
+        };
+        let msr_index_list = [MSR_IA32_TSC, MSR_IA32_DEBUGCTLMSR];
+
+        let updates =
+            required_msr_updates(profile_data, &[], &msr_index_list, false, false).unwrap();
+        assert_eq!(updates.snapshottable_msr_indices, msr_index_list);
     }
 
     proptest! {
