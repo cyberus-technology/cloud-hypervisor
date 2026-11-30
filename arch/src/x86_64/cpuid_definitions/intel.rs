@@ -808,7 +808,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
             ValueDefinitions::new(&[ValueDefinition {
                 short: "cache_nsets",
                 description: "Cache number of sets (0-based)",
-                bits_range: (0, 30),
+                bits_range: (0, 31),
                 policy: ProfilePolicy::Passthrough,
             }]),
         ),
@@ -2212,6 +2212,36 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     bits_range: (7, 7),
                     policy: ProfilePolicy::Static(0),
                 },
+                ValueDefinition {
+                    short: "no_td_backend_bound_evt",
+                    description: "Topdown backend bound event not available",
+                    bits_range: (8, 8),
+                    policy: ProfilePolicy::Static(0),
+                },
+                ValueDefinition {
+                    short: "no_td_bad_spec_evt",
+                    description: "Topdown bad speculation event not available",
+                    bits_range: (9, 9),
+                    policy: ProfilePolicy::Static(0),
+                },
+                ValueDefinition {
+                    short: "no_td_frontend_bound_evt",
+                    description: "Topdown frontend bound event not available",
+                    bits_range: (10, 10),
+                    policy: ProfilePolicy::Static(0),
+                },
+                ValueDefinition {
+                    short: "no_td_retiring_evt",
+                    description: "Topdown retiring event not available",
+                    bits_range: (11, 11),
+                    policy: ProfilePolicy::Static(0),
+                },
+                ValueDefinition {
+                    short: "no_lbr_inserts",
+                    description: "LBR inserts not available",
+                    bits_range: (12, 12),
+                    policy: ProfilePolicy::Static(0),
+                },
             ]),
         ),
         (
@@ -2250,6 +2280,12 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     short: "anythread_depr",
                     description: "AnyThread deprecation",
                     bits_range: (15, 15),
+                    policy: ProfilePolicy::Static(0),
+                },
+                ValueDefinition {
+                    short: "pmu_slots_per_cycle",
+                    description: "Number of topdown microarchitecture analysis slots per cycle",
+                    bits_range: (16, 19),
                     policy: ProfilePolicy::Static(0),
                 },
             ]),
@@ -3962,7 +3998,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         (
             Parameters {
                 leaf: 0x18,
-                sub_leaf: RangeInclusive::new(0, u32::MAX),
+                sub_leaf: RangeInclusive::new(1, u32::MAX),
                 register: CpuidReg::EBX,
             },
             ValueDefinitions::new(&[
@@ -4007,7 +4043,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         (
             Parameters {
                 leaf: 0x18,
-                sub_leaf: RangeInclusive::new(0, u32::MAX),
+                sub_leaf: RangeInclusive::new(1, u32::MAX),
                 register: CpuidReg::ECX,
             },
             ValueDefinitions::new(&[ValueDefinition {
@@ -4020,7 +4056,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
         (
             Parameters {
                 leaf: 0x18,
-                sub_leaf: RangeInclusive::new(0, u32::MAX),
+                sub_leaf: RangeInclusive::new(1, u32::MAX),
                 register: CpuidReg::EDX,
             },
             ValueDefinitions::new(&[
