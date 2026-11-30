@@ -1223,18 +1223,14 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     bits_range: (5, 5),
                     policy: ProfilePolicy::Inherit,
                 },
-                /*The KVM docs recommend always setting this (https://docs.kernel.org/virt/kvm/x86/errata.html#kvm-get-supported-cpuid-issues).
-
-                Keep in mind however that in my limited understanding this isn't about enabling or disabling a feature, but it describes critical behaviour.
-                Hence I am wondering whether it should be a hard error if the host does not have this bit set, but the desired CPU profile does?
-
-                TODO: Check what KVM_GET_SUPPORTED_CPUID actually gives here (on the Skylake server)
-                */
+                // The hardware decides about this x87 behavior, not CPUID. The KVM docs recommend
+                // always setting this bit in guest CPUID:
+                // https://docs.kernel.org/virt/kvm/x86/errata.html#kvm-get-supported-cpuid-issues
                 ValueDefinition {
                     short: "fdp_excptn_only",
                     description: "FPU Data Pointer updated only on x87 exceptions",
                     bits_range: (6, 6),
-                    policy: ProfilePolicy::Passthrough,
+                    policy: ProfilePolicy::Static(1),
                 },
                 ValueDefinition {
                     short: "smep",
@@ -1277,12 +1273,12 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     bits_range: (12, 12),
                     policy: ProfilePolicy::Static(0),
                 },
-                // The KVM docs recommend always setting this (https://docs.kernel.org/virt/kvm/x86/errata.html#kvm-get-supported-cpuid-issues). TODO: Is it OK to just set this to 1?
+                // See fdp_excptn_only
                 ValueDefinition {
                     short: "zero_fcs_fds",
                     description: "Deprecates FPU CS and FPU DS values if 1",
                     bits_range: (13, 13),
-                    policy: ProfilePolicy::Passthrough,
+                    policy: ProfilePolicy::Static(1),
                 },
                 // This has been deprecated
                 ValueDefinition {
