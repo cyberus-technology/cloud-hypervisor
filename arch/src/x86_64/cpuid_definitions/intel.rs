@@ -214,12 +214,13 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     bits_range: (4, 4),
                     policy: ProfilePolicy::Static(0),
                 },
-                // TODO: Ideally configurable by the user (host must have this otherwise CHV will not run)
+                // KVM only reports VMX with nested virtualization enabled, and CHV clears it for
+                // VMs without nested virtualization.
                 ValueDefinition {
                     short: "vmx",
                     description: "Virtual Machine Extensions",
                     bits_range: (5, 5),
-                    policy: ProfilePolicy::Static(1),
+                    policy: ProfilePolicy::Passthrough,
                 },
                 ValueDefinition {
                     short: "smx",
