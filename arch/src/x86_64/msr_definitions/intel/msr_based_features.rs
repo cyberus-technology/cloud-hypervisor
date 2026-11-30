@@ -292,8 +292,9 @@ pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
 
             ValueDefinition {
                 short: "ITS_NO",
-                description: "If 0, the hypervisor indicates that the system is not affected by indirect Target Selection. If 1, then the hypervisor
-                indicates that the system may be affected by indirect Target Selection",
+                // SDM 325462-093 describes the opposite polarity, but Linux and KVM set the bit if
+                // the system is not affected.
+                description: "If 1, the hypervisor indicates that the system is not affected by Indirect Target Selection",
                 bits_range: (62, 62),
                 policy: ProfilePolicy::Inherit,
 

@@ -38,7 +38,7 @@ mod permitted_architectural_msrs {
         const _IA32_BARRIER_CPUID_CHECK: () = const {
             assert_not_denied_cpuid_feature::<27>(&Parameters {
                 leaf: 0x7,
-                sub_leaf: 0..=0,
+                sub_leaf: 1..=1,
                 register: CpuidReg::EAX,
             });
         };
@@ -51,7 +51,8 @@ mod permitted_architectural_msrs {
         const IA32_FZM_RANGE_STARTADDR: u32 = 0x84;
         const IA32_FZM_RANGE_ENDADDR: u32 = 0x85;
         const IA32_FZM_RANGE_WRITESTATUS: u32 = 0x86;
-        // NOTE: This is permitted, but will be zeroed out for all non-host CPU profiles.
+        // NOTE: This is permitted. CHV does not configure machine checks, so KVM reports its
+        // default of 32 banks for all CPU profiles.
         const IA32_MCG_CAP: u32 = 0x179;
 
         /// DCA Capability (R)
@@ -187,8 +188,7 @@ mod permitted_architectural_msrs {
         const IA32_SYSENTER_EIP: u32 = 0x176;
 
         // Technically permitted (as users will expect it given that MCA is available via CPUID),
-        // but probably not very useful since IA32_MCG_CAP will be zeroed out for all non-host
-        // CPU profiles
+        // but probably not very useful since CHV does not inject machine checks
         const IA32_MCG_STATUS: u32 = 0x17a;
 
         // TODO: Does it really make sense to permit this MSR?
@@ -1139,7 +1139,7 @@ mod forbidden_architectural_msrs {
     // Disabled via ARCH_CAPABILITIES for non-host CPU profiles
     // TODO: Check that deny policy is compatible with
     // the policy for IA32_ARCH_COMPATIBILITY[9]
-    const IA32_MCU_CONTROL: (u32, u32) = (0x1406, 1406);
+    const IA32_MCU_CONTROL: (u32, u32) = (0x1406, 0x1406);
 
     const IA32_LBR_CTL: (u32, u32) = (0x14ce, 0x14ce);
 
