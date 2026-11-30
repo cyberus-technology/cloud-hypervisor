@@ -373,6 +373,14 @@ pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
                     description: "If 1, then software can use VM entry to deliver a hardware exception",
                     bits_range: (56, 56),
                     policy: ProfilePolicy::Static(0)
+                },
+                // FRED is not exposed, and a newer KVM reporting this would make the profile unusable
+                // with older KVM versions
+                ValueDefinition {
+                    short: "VMX_NESTED_EXCEPTION",
+                    description: "If 1, the processor provides VMX nested-exception support",
+                    bits_range: (58, 58),
+                    policy: ProfilePolicy::Static(0)
                 }
         ])
             ),
@@ -2035,11 +2043,13 @@ pub static INTEL_MSR_FEATURE_DEFINITIONS: MsrDefinitions<24> = const {
             (
                 RegisterAddress::IA32_VMX_VMCS_ENUM,
                 ValueDefinitions::new(&[
+                    // KVM computes this from the VMCS fields it emulates, so it depends on the KVM
+                    // version and not on the CPU. KVM also accepts any value on writes.
                     ValueDefinition{
                         short: "MAX_INDEX",
-                        description: "highest index value used for any VCMS encoding",
+                        description: "highest index value used for any VMCS encoding",
                         bits_range: (1, 9),
-                        policy: ProfilePolicy::Inherit
+                        policy: ProfilePolicy::Passthrough
                     }
                 ])
 
