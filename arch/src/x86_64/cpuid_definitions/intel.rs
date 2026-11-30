@@ -3064,8 +3064,8 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                 register: CpuidReg::EAX,
             },
             ValueDefinitions::new(&[ValueDefinition {
-                short: "0xd-13-eax-edc-zero",
-                description: "This leaf has been zeroed out because CET state components are disabled",
+                short: "0xd-13-eax-hdc-zero",
+                description: "This leaf has been zeroed out because HDC state components are disabled",
                 bits_range: (0, 31),
                 policy: ProfilePolicy::Static(0),
             }]),
@@ -3078,7 +3078,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
             },
             ValueDefinitions::new(&[ValueDefinition {
                 short: "0xd-13-ebx-hdc-zero",
-                description: "This leaf has been zeroed out because CET state components are disabled",
+                description: "This leaf has been zeroed out because HDC state components are disabled",
                 bits_range: (0, 31),
                 policy: ProfilePolicy::Static(0),
             }]),
@@ -3091,7 +3091,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
             },
             ValueDefinitions::new(&[ValueDefinition {
                 short: "0xd-13-ecx-hdc-zero",
-                description: "This leaf has been zeroed out because CET state components are disabled",
+                description: "This leaf has been zeroed out because HDC state components are disabled",
                 bits_range: (0, 31),
                 policy: ProfilePolicy::Static(0),
             }]),
@@ -3104,7 +3104,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
             },
             ValueDefinitions::new(&[ValueDefinition {
                 short: "0xd-13-edx-hdc-zero",
-                description: "This leaf has been zeroed out because CET state components are disabled",
+                description: "This leaf has been zeroed out because HDC state components are disabled",
                 bits_range: (0, 31),
                 policy: ProfilePolicy::Static(0),
             }]),
@@ -3378,13 +3378,13 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
-                    short: "l3c_qm_non_cpu_agent",
-                    description: "If 1, indicates the presence of non-CPU agent Intel RDT CTM support",
+                    short: "l3c_qm_non_cpu_agent_cmt",
+                    description: "If 1, indicates the presence of non-CPU agent Intel RDT CMT support",
                     bits_range: (9, 9),
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
-                    short: "l3c_qm_non_cpu_agent",
+                    short: "l3c_qm_non_cpu_agent_mbm",
                     description: "If 1, indicates the presence of non-CPU agent Intel RDT MBM support",
                     bits_range: (10, 10),
                     policy: ProfilePolicy::Static(0),
@@ -3822,7 +3822,7 @@ pub static INTEL_CPUID_DEFINITIONS: CpuidDefinitions<186> = const {
                     policy: ProfilePolicy::Static(0),
                 },
                 ValueDefinition {
-                    short: "trance_transport_output",
+                    short: "trace_transport_output",
                     description: "Trace Transport subsystem output support",
                     bits_range: (3, 3),
                     policy: ProfilePolicy::Static(0),
