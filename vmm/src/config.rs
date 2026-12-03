@@ -6496,6 +6496,51 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
         );
     }
 
+    /// The gardenlinux fork before v55 stored the TCP console address as a
+    /// string in `url`. Both formats must deserialize to the same config, and
+    /// serialization must only emit the current format.
+    #[test]
+    fn test_tcp_console_legacy_deserialization() {
+        let current = serde_json::json!({
+            "mode": "Tcp",
+            "tcp": { "address": "127.0.0.1:4444", "server": true },
+            "file": "/tmp/console.log"
+        });
+        let legacy = serde_json::json!({
+            "mode": "Tcp",
+            "url": "127.0.0.1:4444",
+            "file": "/tmp/console.log"
+        });
+        let expected = ConsoleOutput::Tcp {
+            tcp: TcpConsoleConfig {
+                address: "127.0.0.1:4444".parse().unwrap(),
+                server: true,
+            },
+            file: Some(PathBuf::from("/tmp/console.log")),
+        };
+
+        for json in [&current, &legacy] {
+            let serial: SerialConfig = serde_json::from_value(json.clone())
+                .expect("should accept the current and the legacy format");
+            let console: ConsoleConfig = serde_json::from_value(json.clone())
+                .expect("should accept the current and the legacy format");
+            assert_eq!(serial.output, expected);
+            assert_eq!(console.output, expected);
+            assert_eq!(serde_json::to_value(&serial).unwrap(), current);
+        }
+
+        // The legacy string must pass the same IP address check as `tcp`.
+        let mut hostname = legacy;
+        hostname["url"] = serde_json::json!("localhost:4444");
+        let err = serde_json::from_value::<SerialConfig>(hostname)
+            .expect_err("should reject a hostname in the legacy url");
+        // Any other error would mean that `url` was not read as an address.
+        assert!(
+            err.to_string().contains("invalid socket address syntax"),
+            "unexpected error: {err}"
+        );
+    }
+
     // The HTTP API, snapshots, and migration rely on this JSON format.
     #[test]
     fn test_console_output_json_format() {
