@@ -21,7 +21,8 @@ use devices::debug_console;
 use landlock::AccessFs;
 use log::warn;
 use net_util::MacAddr;
-use serde::de::{Error as DeError, Visitor};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error as DeError, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 use virtio_devices::RateLimiterConfig;
@@ -765,6 +766,40 @@ impl TcpConsoleConfig {
     }
 }
 
+/// Forward migration deserialization path from old format (pre v55) to v55.
+/// Before, we used a flat `url` field in our fork whereas upstream has a
+/// structured `tcp` field.
+// TODO(console_deser): Backwards compatibility with gardenlinux-release-26-10-14.
+// Remove once the new version is deployed at SAP.
+fn deserialize_tcp_console<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<TcpConsoleConfig, D::Error> {
+    struct TcpConsoleVisitor;
+
+    impl<'de> Visitor<'de> for TcpConsoleVisitor {
+        type Value = TcpConsoleConfig;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("a TCP console config or an \"<ip>:<port>\" string")
+        }
+
+        // Legacy format: a bare "<ip>:<port>" string.
+        fn visit_str<E: DeError>(self, address: &str) -> Result<Self::Value, E> {
+            Ok(TcpConsoleConfig {
+                address: parse_tcp_address(address).map_err(E::custom)?,
+                server: true,
+            })
+        }
+
+        // Current format: an object, read by the derived deserializer.
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            TcpConsoleConfig::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+
+    deserializer.deserialize_any(TcpConsoleVisitor)
+}
+
 /// Output of a serial or virtio console.
 ///
 /// Serialized as a `mode` tag next to the fields of the variant. The HTTP API,
@@ -787,6 +822,7 @@ pub enum ConsoleOutput {
         socket: PathBuf,
     },
     Tcp {
+        #[serde(alias = "url", deserialize_with = "deserialize_tcp_console")]
         tcp: TcpConsoleConfig,
         /// Optional file that receives a copy of all output.
         file: Option<PathBuf>,
