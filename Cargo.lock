@@ -639,10 +639,12 @@ dependencies = [
  "serde",
  "thiserror",
  "tpm",
+ "uuid",
  "vm-allocator",
  "vm-device",
  "vm-memory",
  "vm-migration",
+ "vm-virtio",
  "vmm-sys-util",
  "zerocopy",
 ]

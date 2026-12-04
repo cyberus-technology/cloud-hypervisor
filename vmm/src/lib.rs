@@ -87,7 +87,7 @@ use crate::migration::worker::{
 use crate::migration::{recv_vm_config, recv_vm_state};
 use crate::seccomp_filters::{Thread, get_seccomp_filter};
 use crate::util::flatten_error_chain_to_string;
-use crate::vm::{Error as VmError, Vm, VmState};
+use crate::vm::{Error as VmError, PostponedLifecycleEvent, Vm, VmState};
 use crate::vm_config::{
     DeviceConfig, DiskConfig, FsConfig, GenericVhostUserConfig, HotplugMethod, NetConfig,
     PmemConfig, UserDeviceConfig, VdpaConfig, VmConfig, VsockConfig,
@@ -764,6 +764,18 @@ pub struct Vmm {
     shutdown_action: GuestShutdownAction,
     reset_action: GuestResetAction,
     check_migration_evt: EventFd,
+    postponed_lifecycle_event: Arc<Mutex<Option<PostponedLifecycleEvent>>>,
+}
+
+fn replay_lifecycle_event(
+    event: PostponedLifecycleEvent,
+    reset_evt: &EventFd,
+    guest_exit_evt: &EventFd,
+) -> io::Result<()> {
+    match event {
+        PostponedLifecycleEvent::VmReboot => reset_evt.write(1),
+        PostponedLifecycleEvent::VmShutdown => guest_exit_evt.write(1),
+    }
 }
 
 /// Time before aborting on the page fault connection.
@@ -993,7 +1005,54 @@ impl Vmm {
             shutdown_action,
             reset_action,
             check_migration_evt,
+            postponed_lifecycle_event: Arc::new(Mutex::new(None)),
         })
+    }
+
+    fn postpone_lifecycle_event(&self, event: PostponedLifecycleEvent) {
+        let mut pending = self.postponed_lifecycle_event.lock().unwrap();
+        if pending.is_none() {
+            *pending = Some(event);
+            info!("Postponed post-migration lifecycle event: {event:?}");
+        }
+    }
+
+    fn clear_postponed_lifecycle_event(&self) {
+        *self.postponed_lifecycle_event.lock().unwrap() = None;
+    }
+
+    fn replay_postponed_lifecycle_event(&self) -> bool {
+        let mut pending = self.postponed_lifecycle_event.lock().unwrap();
+        let Some(event) = *pending else {
+            return true;
+        };
+
+        match replay_lifecycle_event(event, &self.reset_evt, &self.guest_exit_evt) {
+            Ok(()) => {
+                *pending = None;
+                true
+            }
+            Err(e) => {
+                error!("Failed replaying postponed lifecycle event: {e}");
+                false
+            }
+        }
+    }
+
+    fn replay_received_lifecycle_event(&mut self) -> result::Result<bool, MigratableError> {
+        let vm = self
+            .vm
+            .as_mut()
+            .expect("VM should have been created by now");
+        let Some(event) = vm.post_migration_lifecycle_event() else {
+            return Ok(false);
+        };
+
+        replay_lifecycle_event(event, &self.reset_evt, &self.guest_exit_evt)
+            .context("Failed replaying postponed lifecycle event after migration")
+            .map_err(MigratableError::MigrateReceive)?;
+        vm.set_post_migration_lifecycle_event(None);
+        Ok(true)
     }
 
     /// Try to receive a file descriptor from a socket. Returns the slot number and the file descriptor.
@@ -1127,18 +1186,22 @@ impl Vmm {
             } => match req.command() {
                 Command::CompletePaused => {
                     debug!("Migration (incoming): Receiving final state of a paused VM");
+                    self.replay_received_lifecycle_event()?;
                     Ok(Completed)
                 }
                 Command::Complete => {
-                    let vm = self
-                        .vm
-                        .as_mut()
-                        .expect("VM should have been created by now");
-                    let (_, resume_duration) = measure_ok(|| vm.resume())?;
-                    debug!(
-                        "Migration (incoming): resume:{}ms",
-                        resume_duration.as_millis()
-                    );
+                    let lifecycle_event_replayed = self.replay_received_lifecycle_event()?;
+                    if !lifecycle_event_replayed {
+                        let vm = self
+                            .vm
+                            .as_mut()
+                            .expect("VM should have been created by now");
+                        let (_, resume_duration) = measure_ok(|| vm.resume())?;
+                        debug!(
+                            "Migration (incoming): resume:{}ms",
+                            resume_duration.as_millis()
+                        );
+                    }
                     // This logs the downtime without the final memory delta, so
                     // it does not reflect the actual downtime. While we could
                     // pass along the timestamp from when the VM was paused,
@@ -1146,7 +1209,7 @@ impl Vmm {
                     // clocks, which we cannot guarantee. For that reason, this
                     // is logged as debug! rather than info!.
                     debug!(
-                        "Migration (incoming): Receiving final state and resuming the VM took {}ms",
+                        "Migration (incoming): Receiving final state took {}ms",
                         state_receive_begin.elapsed().as_millis()
                     );
                     Ok(Completed)
@@ -1547,6 +1610,7 @@ impl Vmm {
         ctx: &mut MemoryMigrationContext,
         is_converged: impl Fn(&MemoryMigrationContext) -> result::Result<bool, MigratableError>,
         mem_send: &mut SendAdditionalConnections,
+        postponed_lifecycle_event: &Mutex<Option<PostponedLifecycleEvent>>,
         cancel_migration: &AtomicBool,
     ) -> result::Result<MemoryRangeTable /* remaining */, MigratableError> {
         let total_memory_size_bytes = vm
@@ -1636,6 +1700,16 @@ impl Vmm {
             // Increment iteration last: This way we ensure that the logging
             // above matches the actual iteration.
             ctx.iteration += 1;
+
+            let event = *postponed_lifecycle_event.lock().unwrap();
+            if let Some(event) = event {
+                info!(
+                    "Lifecycle event postponed during migration ({event:?}), switching to downtime phase early"
+                );
+                // The current iteration has already been sent, therefore no extra range
+                // needs to be carried into the final transfer batch.
+                break Ok(MemoryRangeTable::default());
+            }
         }
     }
 
@@ -1745,6 +1819,7 @@ impl Vmm {
         send_data_migration: &VmSendMigrationData,
         mem_send: &mut SendAdditionalConnections,
         ctx: &mut OngoingMigrationContext,
+        postponed_lifecycle_event: &Mutex<Option<PostponedLifecycleEvent>>,
         cancel_migration: &AtomicBool,
     ) -> result::Result<(), MigratableError> {
         let mut mem_ctx = MemoryMigrationContext::new();
@@ -1757,6 +1832,7 @@ impl Vmm {
             // We bind send_data_migration to the callback
             |ctx| Self::is_precopy_converged(ctx, send_data_migration),
             mem_send,
+            postponed_lifecycle_event,
             cancel_migration,
         );
         let downtime_begin = Instant::now();
@@ -1801,6 +1877,7 @@ impl Vmm {
     fn send_migration(
         vm: &mut Vm,
         send_data_migration: &VmSendMigrationData,
+        postponed_lifecycle_event: &Mutex<Option<PostponedLifecycleEvent>>,
         initial_vm_state: VmState,
         seccomp_filters: &MigrationSeccompFilters,
         vm_moved_to_destination: &mut bool,
@@ -1897,6 +1974,7 @@ impl Vmm {
                     send_data_migration,
                     &mut mem_send,
                     &mut ctx,
+                    postponed_lifecycle_event,
                     cancel_migration,
                 )
                 .inspect_err(|_| {
@@ -1980,6 +2058,7 @@ impl Vmm {
         };
 
         let (vm_snapshot, snapshot_duration) = measure_ok(|| {
+            vm.set_post_migration_lifecycle_event(*postponed_lifecycle_event.lock().unwrap());
             // Capture snapshot. This may have side effects, e.g. vhost-user backend inflight drain
             let snapshot = vm.snapshot()?;
 
@@ -2323,14 +2402,26 @@ impl Vmm {
             });
 
             self.vm = VmOwnership::Owned(vm);
+
+            if self.replay_postponed_lifecycle_event()
+                && let VmOwnership::Owned(vm) = &mut self.vm
+            {
+                vm.set_post_migration_lifecycle_event(None);
+            }
         };
 
         match migration_res {
             Ok(()) if config.preserve_source => {
                 // Give the source VM back to the VMM.
                 self.vm = VmOwnership::Owned(vm);
+                if self.replay_postponed_lifecycle_event()
+                    && let VmOwnership::Owned(vm) = &mut self.vm
+                {
+                    vm.set_post_migration_lifecycle_event(None);
+                }
             }
             Ok(()) => {
+                self.clear_postponed_lifecycle_event();
                 self.vm = VmOwnership::None;
                 let mut vm = vm;
 
@@ -2354,6 +2445,7 @@ impl Vmm {
 
                 if matches!(config.memory_mode, MigrationMode::Postcopy) && vm_moved_to_destination
                 {
+                    self.clear_postponed_lifecycle_event();
                     warn!(
                         "Postcopy migration failed after the VM was already moved to the new location: recovery impossible"
                     );
@@ -2415,7 +2507,10 @@ impl Vmm {
                         info!("VM reset event");
                         // Consume the event.
                         self.reset_evt.read().map_err(Error::EventFdRead)?;
-                        // TODO: Future follow-up must resolve lifecycle handling while migrating.
+                        if matches!(self.vm, VmOwnership::Migration { .. }) {
+                            self.postpone_lifecycle_event(PostponedLifecycleEvent::VmReboot);
+                            continue;
+                        }
                         match self.reset_action {
                             GuestResetAction::ResetVm => {
                                 self.vm_reboot().map_err(Error::VmReboot)?;
@@ -2432,7 +2527,10 @@ impl Vmm {
                     EpollDispatch::GuestExit => {
                         info!("VM guest exit event");
                         self.guest_exit_evt.read().map_err(Error::EventFdRead)?;
-                        // TODO: Future follow-up must resolve lifecycle handling while migrating.
+                        if matches!(self.vm, VmOwnership::Migration { .. }) {
+                            self.postpone_lifecycle_event(PostponedLifecycleEvent::VmShutdown);
+                            continue;
+                        }
                         match self.shutdown_action {
                             GuestShutdownAction::ExitVmm => {
                                 self.vmm_shutdown().map_err(Error::VmmShutdown)?;
@@ -2709,6 +2807,19 @@ impl RequestHandler for Vmm {
                     Err(VmError::VmNotRunning)
                 }
             }
+        }
+    }
+
+    fn vm_post_migration_announce(&mut self) -> result::Result<(), VmError> {
+        match self.vm {
+            VmOwnership::Owned(ref vm) => {
+                if vm.get_state() != VmState::Running {
+                    return Err(VmError::VmNotRunning);
+                }
+                vm.post_migration_announce()
+            }
+            VmOwnership::Migration { .. } => Err(VmError::VmMigrating),
+            VmOwnership::None => Err(VmError::VmNotRunning),
         }
     }
 
@@ -3664,6 +3775,9 @@ impl RequestHandler for Vmm {
             ));
         }
 
+        // New migration attempt: discard lifecycle intent left by an earlier run.
+        self.clear_postponed_lifecycle_event();
+
         // Take VM ownership. This also means that API events can no longer
         // change the VM (e.g. net device hotplug).
         let vm = self
@@ -3677,6 +3791,7 @@ impl RequestHandler for Vmm {
             vm,
             check_migration_evt,
             send_data_migration,
+            Arc::clone(&self.postponed_lifecycle_event),
             initial_vm_state,
             seccomp_filters,
         ) {
@@ -3948,6 +4063,10 @@ pub(crate) mod tests {
         assert!(matches!(vmm.vm_resume(), Err(VmError::VmNotCreated)));
         assert!(matches!(vmm.vm_power_button(), Err(VmError::VmNotCreated)));
         assert!(matches!(vmm.vm_shutdown(), Err(VmError::VmNotCreated)));
+        assert!(matches!(
+            vmm.vm_post_migration_announce(),
+            Err(VmError::VmNotRunning)
+        ));
 
         vmm.vm_create(create_dummy_vm_config()).unwrap();
 
@@ -3955,6 +4074,10 @@ pub(crate) mod tests {
         assert!(matches!(vmm.vm_resume(), Err(VmError::VmNotRunning)));
         assert!(matches!(vmm.vm_power_button(), Err(VmError::VmNotRunning)));
         assert!(matches!(vmm.vm_shutdown(), Err(VmError::VmNotRunning)));
+        assert!(matches!(
+            vmm.vm_post_migration_announce(),
+            Err(VmError::VmNotRunning)
+        ));
     }
 
     #[test]
