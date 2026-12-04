@@ -489,6 +489,9 @@ pub struct DiskConfig {
     pub lock_granularity: LockGranularityChoice,
     #[serde(default)]
     pub guest_block_size: Option<u32>,
+    #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+    #[serde(default)]
+    pub bootindex: Option<u32>,
 }
 
 impl ApplyLandlock for DiskConfig {
@@ -1141,7 +1144,7 @@ pub struct PayloadConfig {
 
 #[cfg(feature = "fw_cfg")]
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct FwCfgConfig {
     pub e820: bool,
@@ -1150,20 +1153,6 @@ pub struct FwCfgConfig {
     pub initramfs: bool,
     pub acpi_tables: bool,
     pub items: Option<FwCfgItemList>,
-}
-
-#[cfg(feature = "fw_cfg")]
-impl Default for FwCfgConfig {
-    fn default() -> Self {
-        FwCfgConfig {
-            e820: cfg!(target_arch = "x86_64"),
-            kernel: true,
-            cmdline: true,
-            initramfs: true,
-            acpi_tables: true,
-            items: None,
-        }
-    }
 }
 
 #[cfg(feature = "fw_cfg")]
@@ -1482,7 +1471,7 @@ impl VmConfig {
         Ok(())
     }
 
-    #[cfg(all(feature = "kvm", target_arch = "x86_64"))]
+    #[cfg(all(target_arch = "x86_64", any(feature = "kvm", feature = "fw_cfg")))]
     pub(crate) fn max_apic_id(&self) -> u32 {
         if let Some(topology) = &self.cpus.topology {
             arch::x86_64::get_max_x2apic_id((

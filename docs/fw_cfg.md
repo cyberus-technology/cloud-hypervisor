@@ -58,12 +58,12 @@ This option allows the kernel to expose `fw_cfg` entries under `/sys/firmware/qe
 The `fw_cfg` device is configured using the `--fw-cfg-config` command-line option.
 
 **Parameters:**
-*   `e820=on|off`: (Default: `on` on x86-64) Whether to add the E820 memory map
+*   `e820=on|off`: (Default: `off`) Whether to add the E820 memory map
     to `fw_cfg` as `etc/e820`. AArch64 has no E820 map and ignores this option.
-*   `kernel=on|off`: (Default: `on`) Whether to add the kernel image (specified by `--kernel`) to `fw_cfg`.
-*   `cmdline=on|off`: (Default: `on`) Whether to add the kernel command line (specified by `--cmdline`) to `fw_cfg`.
-*   `initramfs=on|off`: (Default: `on`) Whether to add the initramfs image (specified by `--initramfs`) to `fw_cfg`.
-*   `acpi_table=on|off`: (Default: `on`) Whether to add generated ACPI tables to `fw_cfg`.
+*   `kernel=on|off`: (Default: `off`) Whether to add the kernel image (specified by `--kernel`) to `fw_cfg`.
+*   `cmdline=on|off`: (Default: `off`) Whether to add the kernel command line (specified by `--cmdline`) to `fw_cfg`.
+*   `initramfs=on|off`: (Default: `off`) Whether to add the initramfs image (specified by `--initramfs`) to `fw_cfg`.
+*   `acpi_table=on|off`: (Default: `off`) Whether to add generated ACPI tables to `fw_cfg`.
 *   `items=[... : ...]`: A list of custom key-value pairs to be exposed via `fw_cfg`. Multiple items are separated by `:`.
     *   `name=<guest_sysfs_path>`: The path under which the item will appear in the guest's sysfs (e.g., `opt/org.example/my-data`).
     *   `file=<host_file_path>`: The path to a file on the host whose content will be provided to the guest for this item.

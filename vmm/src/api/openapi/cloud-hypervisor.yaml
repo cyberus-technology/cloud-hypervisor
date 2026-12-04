@@ -140,6 +140,18 @@ paths:
         409:
           description: The operation conflicts with the current state of the VM.
 
+  /vm.post-migration-announce:
+    put:
+      summary: Trigger post-migration announcements for a running VM instance.
+      operationId: postMigrationAnnounceVM
+      responses:
+        204:
+          description: The VM accepted the announcement request.
+        409:
+          description: The operation conflicts with the current state of the VM.
+        500:
+          description: The VM is not running or the announcement failed.
+
   /vm.shutdown:
     put:
       summary: Shut the VM instance down.
@@ -1300,8 +1312,8 @@ components:
 
     LockGranularity:
       type: string
-      enum: [ByteRange, Full]
-      default: ByteRange
+      enum: [ByteRange, Full, QemuCompatible]
+      default: QemuCompatible
 
     DiskConfig:
       type: object
@@ -1359,6 +1371,13 @@ components:
           $ref: "#/components/schemas/LockGranularity"
         guest_block_size:
           type: integer
+        bootindex:
+          type: integer
+          format: uint32
+          minimum: 0
+          description: >
+            Boot-order priority for this disk. Available only on x86_64 builds
+            with the fw_cfg feature enabled.
 
     NetConfig:
       type: object

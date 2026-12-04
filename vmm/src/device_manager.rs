@@ -153,6 +153,8 @@ use crate::serial_manager::{Error as SerialManagerError, SerialManager};
 #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
 use crate::sev::SevSnpSharedPageTracker;
 use crate::util::flatten_error_chain_to_string;
+#[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+use crate::vm_config::FwCfgConfig;
 #[cfg(feature = "ivshmem")]
 use crate::vm_config::IvshmemConfig;
 use crate::vm_config::{
@@ -233,6 +235,10 @@ pub enum DeviceManagerError {
     /// Cannot create virtio-console device
     #[error("Cannot create virtio-console device")]
     CreateVirtioConsole(#[source] io::Error),
+
+    /// Failed to trigger a device's post-migration announcements.
+    #[error("Failed to trigger post-migration announcements")]
+    PostMigrationAnnounce(#[source] io::Error),
 
     /// Cannot create virtio-rng device
     #[error("Cannot create virtio-rng device")]
@@ -678,6 +684,17 @@ pub enum DeviceManagerError {
     /// Disk resizing failed.
     #[error("Disk resize error")]
     DiskResize(#[source] VirtioBlockError),
+
+    #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+    /// Tried to create a boot entry for non-bootable device.
+    #[error("Cannot create boot entry for device. It is therefore non-bootable")]
+    DeviceNotBootable,
+
+    #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+    /// The device used as a boot entry has no valid PCI address. A valid BDF is
+    /// required to generate a device path for OVMF.
+    #[error("No BDF assigned to boot entry")]
+    BdfForBootDeviceMissing,
 }
 
 pub type DeviceManagerResult<T> = result::Result<T, DeviceManagerError>;
@@ -934,6 +951,54 @@ pub struct AcpiPlatformAddresses {
     pub sleep_status_reg_address: Option<GenericAddress>,
 }
 
+#[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+#[derive(Clone, Debug)]
+/// Helper for collecting the information necessary to add a boot order hint for firmware.
+pub struct BootOrderEntry {
+    /// Boot index to use for this device as per configuration.
+    pub boot_index: u32,
+    /// The device type.
+    pub device_type: Option<VirtioDeviceType>,
+    /// Address of the device to generate the boot order hint from.
+    pub device_address: Option<PciBdf>,
+}
+
+#[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+impl BootOrderEntry {
+    /// Creates a new boot order entry with `device_type` and `device_address` set to `None`.
+    pub fn new(boot_index: u32) -> Self {
+        Self {
+            boot_index,
+            device_type: None,
+            device_address: None,
+        }
+    }
+
+    /// Update this [`BootOrderEntry`]'s `device_type` and `device_address` field from the given
+    /// data.
+    pub fn update_from_device_node(&mut self, node: &DeviceNode) -> DeviceManagerResult<()> {
+        let device_type =
+            if let Some(PciDeviceHandle::Virtio(virtio_device)) = node.pci_device_handle.as_ref() {
+                virtio_device
+                    .lock()
+                    .unwrap()
+                    .virtio_device()
+                    .lock()
+                    .unwrap()
+                    .device_type()
+                    .into()
+            } else {
+                return Err(DeviceManagerError::DeviceNotBootable);
+            };
+        let device_address = node
+            .pci_bdf
+            .ok_or(DeviceManagerError::BdfForBootDeviceMissing)?;
+        self.device_address = Some(device_address);
+        self.device_type = Some(device_type);
+        Ok(())
+    }
+}
+
 #[cfg(feature = "sev_snp")]
 struct SevSnpPageAccessProxy {
     vm: Arc<dyn hypervisor::Vm>,
@@ -1143,6 +1208,9 @@ pub struct DeviceManager {
     #[cfg(feature = "ivshmem")]
     // ivshmem device
     ivshmem_device: Option<Arc<Mutex<devices::IvshmemDevice>>>,
+
+    #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+    boot_order: HashMap<String, BootOrderEntry>,
 }
 
 // Claims the part of [base, end) that falls inside the allocator.
@@ -1487,6 +1555,8 @@ impl DeviceManager {
             #[cfg(feature = "ivshmem")]
             ivshmem_device: None,
             _acpi_cpu_hotplug_controller: acpi_cpu_hotplug_controller,
+            #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+            boot_order: HashMap::new(),
         };
 
         let device_manager = Arc::new(Mutex::new(device_manager));
@@ -1624,6 +1694,21 @@ impl DeviceManager {
             let mut ivshmem = self.config.lock().unwrap().ivshmem.clone();
             if let Some(ivshmem) = &mut ivshmem {
                 self.ivshmem_device = self.add_ivshmem_device(ivshmem, snapshot)?;
+            }
+        }
+
+        #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+        {
+            // If we have a boot order but no fw_cfg device, we must create the latter.
+            let mut vm_config = self.config.lock().unwrap();
+            if !self.boot_order.is_empty()
+                && let Some(payload_config) = vm_config.payload.as_mut()
+                && payload_config.fw_cfg_config.is_none()
+            {
+                info!(
+                    "fw_cfg device added implicitly as a requirement to configure the boot order of disks."
+                );
+                vm_config.payload.as_mut().unwrap().fw_cfg_config = Some(FwCfgConfig::default());
             }
         }
 
@@ -2099,10 +2184,13 @@ impl DeviceManager {
     ) -> DeviceManagerResult<Option<Arc<Mutex<devices::AcpiGedDevice>>>> {
         let vcpus_kill_signalled =
             Arc::clone(self.cpu_manager.lock().unwrap().vcpus_kill_signalled());
+        let vcpus_pause_signalled =
+            Arc::clone(self.cpu_manager.lock().unwrap().vcpus_pause_signalled());
         let shutdown_device = Arc::new(Mutex::new(devices::AcpiShutdownDevice::new(
             guest_exit_evt,
             reset_evt,
             vcpus_kill_signalled,
+            vcpus_pause_signalled,
         )));
 
         self.bus_devices
@@ -2222,10 +2310,13 @@ impl DeviceManager {
     ) -> DeviceManagerResult<()> {
         let vcpus_kill_signalled =
             Arc::clone(self.cpu_manager.lock().unwrap().vcpus_kill_signalled());
+        let vcpus_pause_signalled =
+            Arc::clone(self.cpu_manager.lock().unwrap().vcpus_pause_signalled());
         // Add a shutdown device (i8042)
         let i8042 = Arc::new(Mutex::new(legacy::I8042Device::new(
             reset_evt.try_clone().unwrap(),
             Arc::clone(&vcpus_kill_signalled),
+            Arc::clone(&vcpus_pause_signalled),
         )));
 
         self.bus_devices
@@ -2255,6 +2346,7 @@ impl DeviceManager {
                 mem_above_4g,
                 reset_evt,
                 vcpus_kill_signalled,
+                Arc::clone(&vcpus_pause_signalled),
                 state_from_id(snapshot, legacy::CMOS_SNAPSHOT_ID)
                     .map_err(DeviceManagerError::RestoreGetState)?,
             )));
@@ -3091,6 +3183,25 @@ impl DeviceManager {
             .lock()
             .unwrap()
             .insert(id.clone(), device_node!(id, migratable_device));
+
+        #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+        if let Some(boot_index) = disk_cfg.bootindex {
+            // Validation already has excluded duplicate device IDs and boot indices. So if we
+            // encounter the same index or device ID twice, this is a programming bug.
+            assert!(
+                self.boot_order
+                    .values()
+                    .find(|entry| entry.boot_index == boot_index)
+                    .is_none(),
+                "Bootindex {boot_index} is not unique!"
+            );
+            assert!(
+                self.boot_order
+                    .insert(id.clone(), BootOrderEntry::new(boot_index))
+                    .is_none(),
+                "The device id {id} is not unique!"
+            );
+        }
 
         Ok(MetaVirtioDevice {
             virtio_device,
@@ -5154,13 +5265,18 @@ impl DeviceManager {
                 .map_err(DeviceManagerError::RegisterIoevent)?;
         }
 
-        // Update the device tree with correct resource information.
+        // Update the device tree and boot order with correct resource information.
         node.resources = new_resources;
         node.migratable = Some(Arc::clone(&virtio_pci_device) as Arc<Mutex<dyn Migratable>>);
         node.pci_bdf = Some(pci_device_bdf);
         node.pci_device_handle = Some(PciDeviceHandle::Virtio(Arc::clone(&virtio_pci_device)));
-        self.device_tree.lock().unwrap().insert(id, node);
 
+        #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+        if let Some(boot_item) = self.boot_order.get_mut(virtio_device_id) {
+            boot_item.update_from_device_node(&node)?;
+        }
+
+        self.device_tree.lock().unwrap().insert(id.clone(), node);
         self.commit_pci_device(
             Arc::clone(&virtio_pci_device) as Arc<dyn BusDeviceSync>,
             virtio_pci_device,
@@ -5923,6 +6039,8 @@ impl DeviceManager {
                 self.block_devices
                     .retain(|device| device.lock().unwrap().id() != id);
                 self.device_tree.lock().unwrap().remove(&id);
+                #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+                self.boot_order.remove(&id);
             })?;
 
         // Update the PCIU bitmap
@@ -6188,6 +6306,25 @@ impl DeviceManager {
 
     pub(crate) fn acpi_platform_addresses(&self) -> &AcpiPlatformAddresses {
         &self.acpi_platform_addresses
+    }
+
+    /// Triggers announcements through each device's existing backend.
+    pub fn post_migration_announce(&self) -> DeviceManagerResult<()> {
+        for device in &self.virtio_devices {
+            device
+                .virtio_device
+                .lock()
+                .unwrap()
+                .post_migration_announce()
+                .map_err(DeviceManagerError::PostMigrationAnnounce)?;
+        }
+        Ok(())
+    }
+
+    /// Returns a list of devices for which a boot index was configured.
+    #[cfg(all(target_arch = "x86_64", feature = "fw_cfg"))]
+    pub fn boot_order_entries(&self) -> Vec<BootOrderEntry> {
+        self.boot_order.clone().into_values().collect()
     }
 
     #[cfg(all(feature = "kvm", feature = "sev_snp", feature = "fw_cfg"))]
