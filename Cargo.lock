@@ -112,15 +112,22 @@ dependencies = [
 name = "arch"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "crc-any",
  "fdt",
+ "flate2",
  "hypervisor",
+ "jiff",
  "libc",
  "linux-loader",
  "log",
+ "prettyplease",
  "proptest",
+ "quote",
  "serde",
  "serde_json",
+ "syn 2.0.119",
  "thiserror",
  "uuid",
  "vm-allocator",
@@ -346,6 +353,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
  "crc-any",
+ "event_monitor",
  "flate2",
  "io-uring",
  "libc",
@@ -639,10 +647,12 @@ dependencies = [
  "serde",
  "thiserror",
  "tpm",
+ "uuid",
  "vm-allocator",
  "vm-device",
  "vm-memory",
  "vm-migration",
+ "vm-virtio",
  "vmm-sys-util",
  "zerocopy",
 ]
@@ -843,6 +853,7 @@ checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -1721,6 +1732,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
 dependencies = [
  "portable-atomic",
+]
+
+[[package]]
+name = "prettyplease"
+version = "0.2.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "479ca8adacdd7ce8f1fb39ce9ecccbfe93a3f1344b3d0d97f20bc0196208f62b"
+dependencies = [
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -2948,6 +2969,12 @@ name = "zeroize"
 version = "1.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13084392c5e4bc371903e2935a5eaeed24905a7511356b883835e18a78f6879"
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
 
 [[package]]
 name = "zmij"
