@@ -38,6 +38,7 @@ sev_snp = [
   "virtio-devices/sev_snp",
 ]
 tracing = ["tracer/tracing"]
+tdx = ["hypervisor/tdx"]
 
 [dependencies]
 acpi_tables = { workspace = true }

@@ -65,6 +65,7 @@ mshv = ["vmm/mshv"]
 pvmemcontrol = ["vmm/pvmemcontrol"]
 sev_snp = ["igvm", "vmm/sev_snp"]
 tracing = ["vmm/tracing"]
+tdx = ["vmm/tdx"]
 
 [lints]
 workspace = true
