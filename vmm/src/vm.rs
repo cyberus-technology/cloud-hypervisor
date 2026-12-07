@@ -1312,7 +1312,7 @@ impl Vm {
             #[allow(unused_mut)]
             let mut hv_config: hypervisor::HypervisorVmConfig =
                 vm_config.lock().unwrap().deref().into();
-            #[cfg(feature = "sev_snp")]
+            #[cfg(any(feature = "sev_snp", feature = "tdx"))]
             {
                 hv_config.cvm =
                     vm_config.lock().unwrap().vm_type().and_then(|vm_type| {

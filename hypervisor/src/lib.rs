@@ -306,6 +306,8 @@ pub enum VmType {
     Default,
     #[cfg(feature = "sev_snp")]
     SevSnp,
+    #[cfg(feature = "tdx")]
+    Tdx,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -320,6 +322,8 @@ impl FromStr for VmType {
             "default" => Ok(VmType::Default),
             #[cfg(feature = "sev_snp")]
             "sev_snp" => Ok(VmType::SevSnp),
+            #[cfg(feature = "tdx")]
+            "tdx" => Ok(VmType::Tdx),
             _ => Err(ParseVmTypeError(s.to_owned())),
         }
     }
@@ -330,16 +334,20 @@ impl FromStr for VmType {
 pub enum CvmConfig {
     #[cfg(feature = "sev_snp")]
     SevSnp { vmsa_features: u64 },
+    #[cfg(feature = "tdx")]
+    Tdx,
 }
 
 impl CvmConfig {
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     pub fn new(vm_type: VmType, igvm: Option<&igvm::IgvmFile>) -> Option<Self> {
         match vm_type {
             VmType::Default => None,
+            #[cfg(feature = "sev_snp")]
             VmType::SevSnp => Some(CvmConfig::SevSnp {
                 vmsa_features: igvm.map_or(0, sev_features),
             }),
+            VmType::Tdx => Some(CvmConfig::Tdx),
         }
     }
 }

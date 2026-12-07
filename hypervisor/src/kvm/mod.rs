@@ -1509,6 +1509,8 @@ impl hypervisor::Hypervisor for KvmHypervisor {
                 None => KVM_X86_DEFAULT_VM.into(),
                 #[cfg(feature = "sev_snp")]
                 Some(CvmConfig::SevSnp { .. }) => KVM_X86_SNP_VM.into(),
+                #[cfg(feature = "tdx")]
+                Some(CvmConfig::Tdx) => unimplemented!("Intel TDX not usable yet!"),
             };
         }
 

@@ -1094,7 +1094,7 @@ impl PlatformConfig {
         }
         #[cfg(feature = "sev_snp")]
         parser.add("sev_snp");
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         parser.add("vm_type");
         parser.parse(platform).map_err(Error::ParsePlatform)?;
 
@@ -1144,12 +1144,12 @@ impl PlatformConfig {
             warn!("Warning: --platform sev_snp is deprecated. Use vm_type=sev_snp.");
         }
 
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         let vm_type = parser
             .convert::<VmType>("vm_type")
             .map_err(Error::ParsePlatform)?
             .unwrap_or_default();
-        #[cfg(not(feature = "sev_snp"))]
+        #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
         let vm_type = VmType::default();
 
         let mut platform_config = PlatformConfig {
@@ -7560,18 +7560,41 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
     }
 
     #[test]
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     fn test_platform_cvm_parsing() -> Result<()> {
-        // SAFETY: This test input contains no inherited descriptors.
-        let config = unsafe { PlatformConfig::parse("vm_type=sev_snp") }?;
-        assert_eq!(config.vm_type, VmType::SevSnp);
+        #[cfg(feature = "sev_snp")]
+        {
+            // SAFETY: This test input contains no inherited descriptors.
+            let config = unsafe { PlatformConfig::parse("vm_type=sev_snp") }?;
+            assert_eq!(config.vm_type, VmType::SevSnp);
 
-        let json = serde_json::to_value(&config).unwrap();
-        assert_eq!(json["vm_type"], "SevSnp");
-        assert_eq!(
-            serde_json::from_value::<PlatformConfig>(json).unwrap(),
-            config
-        );
+            let json = serde_json::to_value(&config).unwrap();
+            assert_eq!(json["vm_type"], "SevSnp");
+            assert_eq!(
+                serde_json::from_value::<PlatformConfig>(json).unwrap(),
+                config
+            );
+        }
+
+        #[cfg(feature = "tdx")]
+        {
+            // SAFETY: This test input contains no inherited descriptors.
+            let config = unsafe { PlatformConfig::parse("vm_type=tdx") }?;
+            assert_eq!(config.vm_type, VmType::Tdx);
+
+            let json = serde_json::to_value(&config).unwrap();
+            assert_eq!(json["vm_type"], "Tdx");
+            assert_eq!(
+                serde_json::from_value::<PlatformConfig>(json).unwrap(),
+                config
+            );
+        }
+
+        #[cfg(all(feature = "tdx", feature = "sev_snp"))]
+        // SAFETY: This test input contains no inherited descriptors.
+        unsafe {
+            _ = PlatformConfig::parse("vm_type=tdx,sev_snp").unwrap_err()
+        };
 
         assert!(matches!(
             // SAFETY: This test input contains no inherited descriptors.
