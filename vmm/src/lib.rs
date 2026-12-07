@@ -254,11 +254,15 @@ pub enum MemoryZoneUpdateError {
 impl From<&VmConfig> for hypervisor::HypervisorVmConfig {
     fn from(_value: &VmConfig) -> Self {
         hypervisor::HypervisorVmConfig {
-            #[cfg(feature = "sev_snp")]
-            cvm: _value
-                .vm_type()
-                .and_then(|vm_type| hypervisor::CvmConfig::new(vm_type, None)),
-            #[cfg(not(feature = "sev_snp"))]
+            #[cfg(any(feature = "sev_snp", feature = "tdx"))]
+            cvm: _value.vm_type().and_then(|vm_type| {
+                hypervisor::CvmConfig::new(
+                    vm_type,
+                    #[cfg(feature = "sev_snp")]
+                    None,
+                )
+            }),
+            #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
             cvm: None,
             #[cfg(feature = "sev_snp")]
             mem_size: _value.memory.total_size(),
