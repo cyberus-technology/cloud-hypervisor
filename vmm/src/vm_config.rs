@@ -73,6 +73,11 @@ pub struct CpuTopology {
 // paging.
 pub const DEFAULT_MAX_PHYS_BITS: u8 = 46;
 
+/// The TD's effective guest physical address width in bits.
+/// The most significant bit (bit 47) is the shared bit.
+#[cfg(feature = "tdx")]
+pub(crate) const TDX_GPAW: u8 = 48;
+
 pub fn default_cpuconfig_max_phys_bits() -> u8 {
     DEFAULT_MAX_PHYS_BITS
 }

@@ -516,6 +516,10 @@ pub enum ValidationError {
     #[cfg(feature = "sev_snp")]
     #[error("Passthrough devices require --platform iommufd=on with SEV-SNP")]
     SevSnpRequiresIommufd,
+    /// The guest physical address width overlaps the TDX shared bit
+    #[cfg(feature = "tdx")]
+    #[error("max_phys_bits {0} is too wide for a TD")]
+    TdxMaxPhysBitsTooWide(u8),
     /// Prefault requires the eager-copy restore mode
     #[error("'prefault' requires 'memory_restore_mode=copy'")]
     InvalidRestorePrefaultWithOnDemand,
@@ -3712,6 +3716,14 @@ impl VmConfig {
 
         if !(MIN_PHYS_BITS..=MAX_PHYS_BITS).contains(&self.cpus.max_phys_bits) {
             return Err(ValidationError::InvalidMaxPhysBits(self.cpus.max_phys_bits));
+        }
+
+        // The shared bit takes the top bit of the 48-bit GPA, leaving the allocator 47 bits.
+        #[cfg(feature = "tdx")]
+        if self.vm_type() == Some(VmType::Tdx) && self.cpus.max_phys_bits >= TDX_GPAW {
+            return Err(ValidationError::TdxMaxPhysBitsTooWide(
+                self.cpus.max_phys_bits,
+            ));
         }
 
         if self.cpus.max_vcpus > MAX_SUPPORTED_CPUS {
@@ -7664,6 +7676,25 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             }
         }
         Ok(())
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_max_phys_bits() {
+        let mut config: VmConfig = serde_json::from_value(serde_json::json!({
+            "platform": { "vm_type": "Tdx" },
+            "payload": { "kernel": "/path/to/kernel" },
+        }))
+        .unwrap();
+
+        config.cpus.max_phys_bits = 47;
+        config.validate().unwrap();
+
+        config.cpus.max_phys_bits = 48;
+        assert_eq!(
+            config.validate(),
+            Err(ValidationError::TdxMaxPhysBitsTooWide(48))
+        );
     }
 
     #[test]
