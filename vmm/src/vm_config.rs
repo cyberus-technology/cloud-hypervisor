@@ -188,6 +188,15 @@ pub struct PlatformConfig {
     #[cfg(feature = "sev_snp")]
     #[serde(default)]
     pub sev_snp: bool,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrconfigid: Option<String>,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrowner: Option<String>,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrownerconfig: Option<String>,
     #[serde(default = "default_platformconfig_iommufd")]
     pub iommufd: bool,
     // Deserialized FDs are discarded.

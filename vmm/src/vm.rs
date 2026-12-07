@@ -48,6 +48,8 @@ use gdbstub_arch::x86::reg::X86_64CoreRegs as CoreRegs;
 use hypervisor::arch::aarch64::regs::AARCH64_PMU_IRQ;
 #[cfg(all(feature = "kvm", target_arch = "x86_64"))]
 use hypervisor::arch::x86;
+#[cfg(feature = "tdx")]
+use hypervisor::arch::x86::CpuIdEntry;
 #[cfg(all(feature = "kvm", feature = "sev_snp"))]
 use hypervisor::kvm::{
     BOOTLOADER_SIZE, BOOTLOADER_START, KVM_VMSA_PAGE_ADDRESS, KVM_VMSA_PAGE_SIZE,
@@ -108,6 +110,8 @@ use crate::migration::{SNAPSHOT_CONFIG_FILE, SNAPSHOT_STATE_FILE, get_vm_snapsho
 use crate::util::flatten_error_chain_to_string;
 #[cfg(feature = "fw_cfg")]
 use crate::vm_config::FwCfgConfig;
+#[cfg(feature = "tdx")]
+use crate::vm_config::TDX_GPAW;
 #[cfg(feature = "sev_snp")]
 use crate::vm_config::VmType;
 use crate::vm_config::{
@@ -277,6 +281,14 @@ pub enum Error {
     #[cfg(feature = "sev_snp")]
     #[error("Error enabling SEV-SNP VM")]
     InitializeSevSnpVm(#[source] hypervisor::HypervisorVmError),
+
+    #[cfg(feature = "tdx")]
+    #[error("Error initializing the TD")]
+    InitializeTdx(#[source] hypervisor::HypervisorVmError),
+
+    #[cfg(feature = "tdx")]
+    #[error("Invalid TDX digest options")]
+    InvalidTdxIdentity(#[source] ValidationError),
 
     #[cfg(feature = "guest_debug")]
     #[error("Error debugging VM")]
@@ -1321,6 +1333,39 @@ impl Vm {
             }
             Self::create_hypervisor_vm(hypervisor.as_ref(), hv_config)?
         };
+
+        #[cfg(feature = "tdx")]
+        if let Some(identity) = vm_config
+            .lock()
+            .unwrap()
+            .tdx_platform()
+            .map(|platform| platform.tdx_identity())
+            .transpose()
+            .map_err(Error::InvalidTdxIdentity)?
+        {
+            // KVM_TDX_INIT_VM must precede the first vCPU.
+            let caps = vm.tdx_capabilities().map_err(Error::InitializeTdx)?;
+            vm.tdx_init(&hypervisor::TdxInitVmParams {
+                // TODO @coffeeri let the operator select the attributes.
+                // SEPT_VE_DISABLE suppresses the #VE for a pending private page.
+                attributes: 1 << 28,
+                // TODO @olivereanderson filter xfam.
+                xfam: caps.supported_xfam,
+                mrconfigid: identity.mrconfigid,
+                mrowner: identity.mrowner,
+                mrownerconfig: identity.mrownerconfig,
+                // TODO @olivereanderson filter the CPUID.
+                cpuid: vec![CpuIdEntry {
+                    function: 0x8000_0008,
+                    // The width lives in bits 23:16 of the leaf.
+                    eax: u32::from(TDX_GPAW) << 16,
+                    ..Default::default()
+                }],
+            })
+            .map_err(Error::InitializeTdx)?;
+
+            unimplemented!("TDX cannot launch a guest yet");
+        }
 
         let memory_manager = {
             let config = vm_config.lock().unwrap();
