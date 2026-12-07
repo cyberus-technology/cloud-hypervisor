@@ -516,6 +516,15 @@ jobs:
           toolchain: ${{ matrix.rust }}
           target: ${{ matrix.target }}
           args: --locked --all --all-targets --no-default-features --tests --examples --features "kvm,tdx" -- -D warnings
+      - name: Clippy (kvm + tdx + sev_snp)
+        if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
+        uses: houseabsolute/actions-rust-cross@85826e468eac832e251ac58f6191ba784db237c8 # v1
+        with:
+          command: clippy
+          use-rust-cache: false
+          toolchain: ${{ matrix.rust }}
+          target: ${{ matrix.target }}
+          args: --locked --all --all-targets --no-default-features --tests --examples --features "kvm,tdx,sev_snp" -- -D warnings
       - name: Clippy (mshv + sev_snp)
         if: ${{ matrix.target == 'x86_64-unknown-linux-gnu' }}
         uses: houseabsolute/actions-rust-cross@85826e468eac832e251ac58f6191ba784db237c8 # v1
@@ -631,6 +640,8 @@ jobs:
         run: cargo build --locked --bin cloud-hypervisor --no-default-features --features "kvm,sev_snp" --target=${{ matrix.target }}
       - name: Build (kvm + tdx)
         run: cargo build --locked --bin cloud-hypervisor --no-default-features --features "kvm,tdx" --target=${{ matrix.target }}
+      - name: Build (kvm + tdx + sev_snp)
+        run: cargo build --locked --bin cloud-hypervisor --no-default-features --features "kvm,tdx,sev_snp" --target=${{ matrix.target }}
       - name: Build (kvm + igvm + sev_snp + fw_cfg)
         run: cargo build --locked --bin cloud-hypervisor --no-default-features --features "kvm,igvm,sev_snp,fw_cfg" --target=${{ matrix.target }}
       - name: Build (kvm + igvm)
