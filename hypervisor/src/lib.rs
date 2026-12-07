@@ -378,6 +378,7 @@ pub struct HypervisorVmConfig {
     pub mem_size: u64,
     pub nested: bool,
     pub smt_enabled: bool,
+    pub max_vcpus: u32,
 }
 
 #[derive(Copy, Clone)]

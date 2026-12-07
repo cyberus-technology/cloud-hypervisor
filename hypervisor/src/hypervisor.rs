@@ -45,6 +45,10 @@ pub enum HypervisorError {
     #[cfg(feature = "sev_snp")]
     #[error("SEV-SNP is not supported on this host")]
     SevSnpUnavailable,
+    /// The TD cannot run the requested number of vCPUs
+    #[cfg(feature = "tdx")]
+    #[error("A TD supports at most {max} vCPUs, {requested} requested")]
+    TdxTooManyVcpus { requested: u32, max: u32 },
     /// CpuId error
     #[error("Failed to get cpuid")]
     GetCpuId(#[source] anyhow::Error),

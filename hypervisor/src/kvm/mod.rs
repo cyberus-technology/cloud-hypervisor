@@ -1572,6 +1572,21 @@ impl hypervisor::Hypervisor for KvmHypervisor {
             return Err(hypervisor::HypervisorError::NestedVirtualizationNotSupported);
         }
 
+        #[cfg(feature = "tdx")]
+        if matches!(_config.cvm, Some(CvmConfig::Tdx)) {
+            // The TDX vCPU limit is per VM, see KVM_CAP_MAX_VCPUS in
+            // https://docs.kernel.org/virt/kvm/x86/intel-tdx.html
+            let max_vcpus = u32::try_from(fd.check_extension_int(Cap::MaxVcpus)).map_err(|_| {
+                hypervisor::HypervisorError::CheckExtensions(io::Error::last_os_error().into())
+            })?;
+            if _config.max_vcpus > max_vcpus {
+                return Err(hypervisor::HypervisorError::TdxTooManyVcpus {
+                    requested: _config.max_vcpus,
+                    max: max_vcpus,
+                });
+            }
+        }
+
         #[cfg(target_arch = "x86_64")]
         {
             if _config.nested {

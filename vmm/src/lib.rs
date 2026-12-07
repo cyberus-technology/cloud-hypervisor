@@ -264,6 +264,7 @@ impl From<&VmConfig> for hypervisor::HypervisorVmConfig {
             }),
             #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
             cvm: None,
+            max_vcpus: _value.cpus.max_vcpus,
             #[cfg(feature = "sev_snp")]
             mem_size: _value.memory.total_size(),
             nested: _value.cpus.nested,
