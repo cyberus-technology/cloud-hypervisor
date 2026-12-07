@@ -85,7 +85,7 @@ pub use x86_64::{CpuId, ExtendedControlRegisters, MsrEntries, VcpuKvmState};
 
 #[cfg(target_arch = "x86_64")]
 use crate::ClockData;
-#[cfg(all(target_arch = "x86_64", feature = "sev_snp"))]
+#[cfg(all(target_arch = "x86_64", any(feature = "sev_snp", feature = "tdx")))]
 use crate::CvmConfig;
 #[cfg(target_arch = "x86_64")]
 use crate::arch::x86::{
@@ -109,6 +109,8 @@ compile_error!("The `tdx` feature is only supported on x86_64");
 
 #[cfg(target_arch = "x86_64")]
 use kvm_bindings::KVM_X86_DEFAULT_VM;
+#[cfg(all(feature = "tdx", target_arch = "x86_64"))]
+use kvm_bindings::KVM_X86_TDX_VM;
 /// Export generically-named wrappers of kvm-bindings for Unix-based platforms
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 pub use kvm_bindings::kvm_vcpu_events as VcpuEvents;
@@ -1531,6 +1533,8 @@ impl hypervisor::Hypervisor for KvmHypervisor {
                 None => KVM_X86_DEFAULT_VM.into(),
                 #[cfg(feature = "sev_snp")]
                 Some(CvmConfig::SevSnp { .. }) => KVM_X86_SNP_VM.into(),
+                #[cfg(feature = "tdx")]
+                Some(CvmConfig::Tdx) => KVM_X86_TDX_VM.into(),
             };
         }
 

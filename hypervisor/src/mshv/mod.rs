@@ -30,7 +30,7 @@ use vm::DataMatch;
 #[cfg(feature = "sev_snp")]
 use vm_memory::bitmap::AtomicBitmap;
 
-#[cfg(feature = "sev_snp")]
+#[cfg(any(feature = "sev_snp", feature = "tdx"))]
 use crate::CvmConfig;
 #[cfg(target_arch = "aarch64")]
 use crate::arch::aarch64::regs::{
@@ -291,6 +291,8 @@ impl hypervisor::Hypervisor for MshvHypervisor {
             None => VmType::Normal,
             #[cfg(feature = "sev_snp")]
             Some(CvmConfig::SevSnp { .. }) => VmType::Snp,
+            #[cfg(feature = "tdx")]
+            Some(CvmConfig::Tdx) => return Err(hypervisor::HypervisorError::TdxUnavailable),
         };
 
         let mut create_args = self.mshv.make_default_partition_create_arg(mshv_vm_type);
