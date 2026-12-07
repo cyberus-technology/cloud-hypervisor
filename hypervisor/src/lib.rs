@@ -356,6 +356,8 @@ impl FromStr for VmType {
 pub enum CvmConfig {
     #[cfg(feature = "sev_snp")]
     SevSnp { vmsa_features: u64 },
+    #[cfg(feature = "tdx")]
+    Tdx,
 }
 
 impl CvmConfig {

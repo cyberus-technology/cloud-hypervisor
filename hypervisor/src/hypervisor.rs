@@ -42,6 +42,10 @@ pub enum HypervisorError {
     /// Vm creation failure
     #[error("Failed to create Vm")]
     VmCreate(#[source] Box<dyn StdError + Send + Sync>),
+    /// The host does not support TDX
+    #[cfg(feature = "tdx")]
+    #[error("TDX is not supported on this host")]
+    TdxUnavailable,
     /// CpuId error
     #[error("Failed to get cpuid")]
     GetCpuId(#[source] Box<dyn StdError + Send + Sync>),
