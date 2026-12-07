@@ -1118,7 +1118,7 @@ components:
           default: true
         vm_type:
           type: string
-          enum: ["Default", "SevSnp"]
+          enum: ["Default", "SevSnp", "Tdx"]
 
     MemoryZoneConfig:
       required:
