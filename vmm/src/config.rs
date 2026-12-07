@@ -1082,7 +1082,7 @@ impl PciSegmentConfig {
     }
 }
 
-// Shared by both variants of `PlatformConfig::SYNTAX`.
+// Shared by all variants of `PlatformConfig::SYNTAX`.
 macro_rules! platform_syntax {
     ($($extra:literal)?) => {
         concat!(
@@ -1101,9 +1101,13 @@ macro_rules! platform_syntax {
 }
 
 impl PlatformConfig {
-    #[cfg(feature = "sev_snp")]
+    #[cfg(all(feature = "sev_snp", feature = "tdx"))]
+    pub const SYNTAX: &'static str = platform_syntax!(",vm_type=default|sev_snp|tdx");
+    #[cfg(all(feature = "sev_snp", not(feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!(",vm_type=default|sev_snp");
-    #[cfg(not(feature = "sev_snp"))]
+    #[cfg(all(feature = "tdx", not(feature = "sev_snp")))]
+    pub const SYNTAX: &'static str = platform_syntax!(",vm_type=default|tdx");
+    #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!();
 
     /// # Safety
@@ -1165,7 +1169,7 @@ impl PlatformConfig {
         }
         #[cfg(feature = "sev_snp")]
         parser.add("sev_snp");
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         parser.add("vm_type");
         parser.parse(platform).map_err(Error::ParsePlatform)?;
 
@@ -1215,12 +1219,12 @@ impl PlatformConfig {
             warn!("Warning: --platform sev_snp is deprecated. Use vm_type=sev_snp.");
         }
 
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         let vm_type = parser
             .convert::<VmType>("vm_type")
             .map_err(Error::ParsePlatform)?
             .unwrap_or_default();
-        #[cfg(not(feature = "sev_snp"))]
+        #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
         let vm_type = VmType::default();
 
         let mut platform_config = PlatformConfig {
@@ -8264,18 +8268,27 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
     }
 
     #[test]
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     fn test_platform_cvm_parsing() -> Result<()> {
-        // SAFETY: This test input contains no inherited descriptors.
-        let config = unsafe { PlatformConfig::parse("vm_type=sev_snp") }?;
-        assert_eq!(config.vm_type, VmType::SevSnp);
+        let cases = [
+            #[cfg(feature = "sev_snp")]
+            ("vm_type=sev_snp", VmType::SevSnp, "SevSnp"),
+            #[cfg(feature = "tdx")]
+            ("vm_type=tdx", VmType::Tdx, "Tdx"),
+        ];
 
-        let json = serde_json::to_value(&config).unwrap();
-        assert_eq!(json["vm_type"], "SevSnp");
-        assert_eq!(
-            serde_json::from_value::<PlatformConfig>(json).unwrap(),
-            config
-        );
+        for (cli, vm_type, json_vm_type) in cases {
+            // SAFETY: This test input contains no inherited descriptors.
+            let config = unsafe { PlatformConfig::parse(cli) }?;
+            assert_eq!(config.vm_type, vm_type);
+
+            let json = serde_json::to_value(&config).unwrap();
+            assert_eq!(json["vm_type"], json_vm_type);
+            assert_eq!(
+                serde_json::from_value::<PlatformConfig>(json).unwrap(),
+                config
+            );
+        }
 
         assert!(matches!(
             // SAFETY: This test input contains no inherited descriptors.
@@ -8283,6 +8296,13 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             Err(Error::ParsePlatform(OptionParserError::Conversion { option, .. }))
                 if option == "vm_type"
         ));
+
+        #[cfg(all(feature = "tdx", feature = "sev_snp"))]
+        // SAFETY: This test input contains no inherited descriptors.
+        unsafe {
+            PlatformConfig::parse("vm_type=tdx,sev_snp").unwrap_err();
+        }
+
         // SAFETY: This test input contains no inherited descriptors.
         let config = unsafe { PlatformConfig::parse("vm_type=") }?;
         assert_eq!(config.vm_type, VmType::Default);
