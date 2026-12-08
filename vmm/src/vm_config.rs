@@ -73,6 +73,11 @@ pub struct CpuTopology {
 // paging.
 pub const DEFAULT_MAX_PHYS_BITS: u8 = 46;
 
+/// The TD's effective guest physical address width in bits.
+/// The most significant bit (bit 47) is the shared bit.
+#[cfg(feature = "tdx")]
+pub(crate) const TDX_GPAW: u8 = 48;
+
 pub fn default_cpuconfig_max_phys_bits() -> u8 {
     DEFAULT_MAX_PHYS_BITS
 }
@@ -183,6 +188,15 @@ pub struct PlatformConfig {
     #[cfg(feature = "sev_snp")]
     #[serde(default)]
     pub sev_snp: bool,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrconfigid: Option<String>,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrowner: Option<String>,
+    #[cfg(feature = "tdx")]
+    #[serde(default)]
+    pub tdx_mrownerconfig: Option<String>,
     #[serde(default = "default_platformconfig_iommufd")]
     pub iommufd: bool,
     // Deserialized FDs are discarded.

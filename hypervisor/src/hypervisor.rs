@@ -34,6 +34,21 @@ pub enum HypervisorError {
     /// Vm creation failure
     #[error("Failed to create Vm")]
     VmCreate(#[source] anyhow::Error),
+    /// The host does not support TDX
+    #[cfg(feature = "tdx")]
+    #[error("TDX is not supported on this host")]
+    TdxUnavailable,
+    /// The host does not support the default VM type
+    #[error("The default VM type is not supported on this host")]
+    DefaultVmUnavailable,
+    /// The host does not support SEV-SNP
+    #[cfg(feature = "sev_snp")]
+    #[error("SEV-SNP is not supported on this host")]
+    SevSnpUnavailable,
+    /// The TD cannot run the requested number of vCPUs
+    #[cfg(feature = "tdx")]
+    #[error("A TD supports at most {max} vCPUs, {requested} requested")]
+    TdxTooManyVcpus { requested: u32, max: u32 },
     /// CpuId error
     #[error("Failed to get cpuid")]
     GetCpuId(#[source] anyhow::Error),

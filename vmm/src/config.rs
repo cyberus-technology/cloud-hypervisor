@@ -516,6 +516,18 @@ pub enum ValidationError {
     #[cfg(feature = "sev_snp")]
     #[error("Passthrough devices require --platform iommufd=on with SEV-SNP")]
     SevSnpRequiresIommufd,
+    /// The guest physical address width overlaps the TDX shared bit
+    #[cfg(feature = "tdx")]
+    #[error("max_phys_bits {0} is too wide for a TD")]
+    TdxMaxPhysBitsTooWide(u8),
+    /// TDX identifiers were given without selecting a TD
+    #[cfg(feature = "tdx")]
+    #[error("tdx_mrconfigid/tdx_mrowner/tdx_mrownerconfig require 'vm_type=tdx'")]
+    TdxIdentityWithoutTdx,
+    /// A TDX identifier is not 96 hex characters
+    #[cfg(feature = "tdx")]
+    #[error("Invalid {0}: {1}")]
+    InvalidTdxIdentity(&'static str, String),
     /// Prefault requires the eager-copy restore mode
     #[error("'prefault' requires 'memory_restore_mode=copy'")]
     InvalidRestorePrefaultWithOnDemand,
@@ -1011,7 +1023,7 @@ impl PciSegmentConfig {
     }
 }
 
-// Shared by both variants of `PlatformConfig::SYNTAX`.
+// Shared by all variants of `PlatformConfig::SYNTAX`.
 macro_rules! platform_syntax {
     ($($extra:literal)?) => {
         concat!(
@@ -1030,9 +1042,19 @@ macro_rules! platform_syntax {
 }
 
 impl PlatformConfig {
-    #[cfg(feature = "sev_snp")]
+    #[cfg(all(feature = "sev_snp", feature = "tdx"))]
+    pub const SYNTAX: &'static str = platform_syntax!(
+        ",vm_type=default|sev_snp|tdx,tdx_mrconfigid=<sha384_hex>,\
+         tdx_mrowner=<sha384_hex>,tdx_mrownerconfig=<sha384_hex>"
+    );
+    #[cfg(all(feature = "sev_snp", not(feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!(",vm_type=default|sev_snp");
-    #[cfg(not(feature = "sev_snp"))]
+    #[cfg(all(feature = "tdx", not(feature = "sev_snp")))]
+    pub const SYNTAX: &'static str = platform_syntax!(
+        ",vm_type=default|tdx,tdx_mrconfigid=<sha384_hex>,tdx_mrowner=<sha384_hex>,\
+         tdx_mrownerconfig=<sha384_hex>"
+    );
+    #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!();
 
     /// # Safety
@@ -1092,9 +1114,15 @@ impl PlatformConfig {
         for field in SMBIOS_STRING_FIELDS {
             parser.add(field.key);
         }
+        #[cfg(feature = "tdx")]
+        parser.add("tdx_mrconfigid");
+        #[cfg(feature = "tdx")]
+        parser.add("tdx_mrowner");
+        #[cfg(feature = "tdx")]
+        parser.add("tdx_mrownerconfig");
         #[cfg(feature = "sev_snp")]
         parser.add("sev_snp");
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         parser.add("vm_type");
         parser.parse(platform).map_err(Error::ParsePlatform)?;
 
@@ -1133,6 +1161,18 @@ impl PlatformConfig {
             .map_err(Error::ParsePlatform)?
             .unwrap_or(Toggle(true))
             .0;
+        #[cfg(feature = "tdx")]
+        let tdx_mrconfigid = parser
+            .is_set("tdx_mrconfigid")
+            .then(|| parser.get("tdx_mrconfigid").unwrap_or_default());
+        #[cfg(feature = "tdx")]
+        let tdx_mrowner = parser
+            .is_set("tdx_mrowner")
+            .then(|| parser.get("tdx_mrowner").unwrap_or_default());
+        #[cfg(feature = "tdx")]
+        let tdx_mrownerconfig = parser
+            .is_set("tdx_mrownerconfig")
+            .then(|| parser.get("tdx_mrownerconfig").unwrap_or_default());
         #[cfg(feature = "sev_snp")]
         let sev_snp = parser
             .convert::<Toggle>("sev_snp")
@@ -1144,12 +1184,12 @@ impl PlatformConfig {
             warn!("Warning: --platform sev_snp is deprecated. Use vm_type=sev_snp.");
         }
 
-        #[cfg(feature = "sev_snp")]
+        #[cfg(any(feature = "sev_snp", feature = "tdx"))]
         let vm_type = parser
             .convert::<VmType>("vm_type")
             .map_err(Error::ParsePlatform)?
             .unwrap_or_default();
-        #[cfg(not(feature = "sev_snp"))]
+        #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
         let vm_type = VmType::default();
 
         let mut platform_config = PlatformConfig {
@@ -1169,6 +1209,12 @@ impl PlatformConfig {
             iommufd_fd,
             #[cfg(feature = "sev_snp")]
             sev_snp,
+            #[cfg(feature = "tdx")]
+            tdx_mrconfigid,
+            #[cfg(feature = "tdx")]
+            tdx_mrowner,
+            #[cfg(feature = "tdx")]
+            tdx_mrownerconfig,
             vfio_p2p_dma,
             vm_type,
         };
@@ -1218,8 +1264,50 @@ impl PlatformConfig {
             return Err(ValidationError::IommufdFdRequiresIommufd);
         }
 
+        #[cfg(feature = "tdx")]
+        if self.vm_type == VmType::Tdx {
+            // Fail when the operator supplies malformed identifiers.
+            self.tdx_identity()?;
+        } else if self.tdx_mrconfigid.is_some()
+            || self.tdx_mrowner.is_some()
+            || self.tdx_mrownerconfig.is_some()
+        {
+            return Err(ValidationError::TdxIdentityWithoutTdx);
+        }
+
         Ok(())
     }
+
+    #[cfg(feature = "tdx")]
+    /// The TD's identifiers, zeros where absent.
+    pub(crate) fn tdx_identity(&self) -> ValidationResult<TdxIdentity> {
+        Ok(TdxIdentity {
+            mrconfigid: tdx_identifier("tdx_mrconfigid", self.tdx_mrconfigid.as_deref())?,
+            mrowner: tdx_identifier("tdx_mrowner", self.tdx_mrowner.as_deref())?,
+            mrownerconfig: tdx_identifier("tdx_mrownerconfig", self.tdx_mrownerconfig.as_deref())?,
+        })
+    }
+}
+
+#[cfg(feature = "tdx")]
+/// The host-provided MRCONFIGID, MROWNER and MROWNERCONFIG identifiers.
+#[derive(Debug)]
+pub(crate) struct TdxIdentity {
+    pub mrconfigid: [u8; 48],
+    pub mrowner: [u8; 48],
+    pub mrownerconfig: [u8; 48],
+}
+
+#[cfg(feature = "tdx")]
+/// Decodes an identifier given in hex. An absent one is all zeros,
+/// which the TDX module accepts.
+fn tdx_identifier(name: &'static str, digest: Option<&str>) -> ValidationResult<[u8; 48]> {
+    let mut value = [0; 48];
+    if let Some(digest) = digest {
+        hex::decode_to_slice(digest, &mut value)
+            .map_err(|e| ValidationError::InvalidTdxIdentity(name, e.to_string()))?;
+    }
+    Ok(value)
 }
 
 impl MemoryZoneConfig {
@@ -3710,6 +3798,14 @@ impl VmConfig {
             return Err(ValidationError::InvalidMaxPhysBits(self.cpus.max_phys_bits));
         }
 
+        // The shared bit takes the top bit of the 48-bit GPA, leaving the allocator 47 bits.
+        #[cfg(feature = "tdx")]
+        if self.vm_type() == Some(VmType::Tdx) && self.cpus.max_phys_bits >= TDX_GPAW {
+            return Err(ValidationError::TdxMaxPhysBitsTooWide(
+                self.cpus.max_phys_bits,
+            ));
+        }
+
         if self.cpus.max_vcpus > MAX_SUPPORTED_CPUS {
             // Note: historically, Cloud Hypervisor did not support more than 255(254 on x64)
             // vCPUs: self.cpus.max_vcpus was of type u8, so 255 was the maximum;
@@ -4310,6 +4406,14 @@ impl VmConfig {
     #[cfg(feature = "sev_snp")]
     pub fn is_sev_snp_enabled(&self) -> bool {
         self.vm_type() == Some(VmType::SevSnp)
+    }
+
+    #[cfg(feature = "tdx")]
+    /// The platform configuration, if this VM is a TD.
+    pub(crate) fn tdx_platform(&self) -> Option<&PlatformConfig> {
+        self.platform
+            .as_ref()
+            .filter(|platform| platform.vm_type == VmType::Tdx)
     }
 }
 
@@ -7564,6 +7668,12 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             chassis_asset_tag: None,
             #[cfg(feature = "sev_snp")]
             sev_snp: false,
+            #[cfg(feature = "tdx")]
+            tdx_mrconfigid: None,
+            #[cfg(feature = "tdx")]
+            tdx_mrowner: None,
+            #[cfg(feature = "tdx")]
+            tdx_mrownerconfig: None,
             vm_type: VmType::Default,
         }
     }
@@ -7580,18 +7690,27 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
     }
 
     #[test]
-    #[cfg(feature = "sev_snp")]
+    #[cfg(any(feature = "sev_snp", feature = "tdx"))]
     fn test_platform_cvm_parsing() -> Result<()> {
-        // SAFETY: This test input contains no inherited descriptors.
-        let config = unsafe { PlatformConfig::parse("vm_type=sev_snp") }?;
-        assert_eq!(config.vm_type, VmType::SevSnp);
+        let cases = [
+            #[cfg(feature = "sev_snp")]
+            ("vm_type=sev_snp", VmType::SevSnp, "SevSnp"),
+            #[cfg(feature = "tdx")]
+            ("vm_type=tdx", VmType::Tdx, "Tdx"),
+        ];
 
-        let json = serde_json::to_value(&config).unwrap();
-        assert_eq!(json["vm_type"], "SevSnp");
-        assert_eq!(
-            serde_json::from_value::<PlatformConfig>(json).unwrap(),
-            config
-        );
+        for (cli, vm_type, json_vm_type) in cases {
+            // SAFETY: This test input contains no inherited descriptors.
+            let config = unsafe { PlatformConfig::parse(cli) }?;
+            assert_eq!(config.vm_type, vm_type);
+
+            let json = serde_json::to_value(&config).unwrap();
+            assert_eq!(json["vm_type"], json_vm_type);
+            assert_eq!(
+                serde_json::from_value::<PlatformConfig>(json).unwrap(),
+                config
+            );
+        }
 
         assert!(matches!(
             // SAFETY: This test input contains no inherited descriptors.
@@ -7599,6 +7718,13 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             Err(Error::ParsePlatform(OptionParserError::Conversion { option, .. }))
                 if option == "vm_type"
         ));
+
+        #[cfg(all(feature = "tdx", feature = "sev_snp"))]
+        // SAFETY: This test input contains no inherited descriptors.
+        unsafe {
+            PlatformConfig::parse("vm_type=tdx,sev_snp").unwrap_err();
+        }
+
         // SAFETY: This test input contains no inherited descriptors.
         let config = unsafe { PlatformConfig::parse("vm_type=") }?;
         assert_eq!(config.vm_type, VmType::Default);
@@ -7644,6 +7770,59 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             }
         }
         Ok(())
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_max_phys_bits() {
+        let mut config: VmConfig = serde_json::from_value(serde_json::json!({
+            "platform": { "vm_type": "Tdx" },
+            "payload": { "kernel": "/path/to/kernel" },
+        }))
+        .unwrap();
+
+        config.cpus.max_phys_bits = 47;
+        config.validate().unwrap();
+
+        config.cpus.max_phys_bits = 48;
+        assert_eq!(
+            config.validate(),
+            Err(ValidationError::TdxMaxPhysBitsTooWide(48))
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_identity_validation() {
+        let validate = |value: Option<&str>| {
+            let mut cli = "vm_type=tdx".to_owned();
+            let mut json = serde_json::json!({ "vm_type": "Tdx" });
+            if let Some(value) = value {
+                cli.push_str(",tdx_mrowner=");
+                cli.push_str(value);
+                json["tdx_mrowner"] = value.into();
+            }
+            // SAFETY: The test inputs never set iommufd_fd.
+            let mut platform = unsafe { PlatformConfig::parse(&cli) }.unwrap();
+            assert_eq!(
+                platform,
+                serde_json::from_value::<PlatformConfig>(json).unwrap()
+            );
+
+            platform.validate()
+        };
+
+        validate(None).unwrap();
+        validate(Some(&"ab".repeat(48))).unwrap();
+        for value in ["", "ab", &"zz".repeat(48)] {
+            assert!(
+                matches!(
+                    validate(Some(value)),
+                    Err(ValidationError::InvalidTdxIdentity("tdx_mrowner", _))
+                ),
+                "tdx_mrowner={value:?}"
+            );
+        }
     }
 
     #[test]

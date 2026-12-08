@@ -1110,6 +1110,15 @@ components:
           default: false
           deprecated: true
           description: Set vm_type to SevSnp to enable SEV-SNP.
+        tdx_mrconfigid:
+          type: string
+          description: MRCONFIGID, the TD configuration identifier as 96 hex characters.
+        tdx_mrowner:
+          type: string
+          description: MROWNER, the TD owner identifier as 96 hex characters.
+        tdx_mrownerconfig:
+          type: string
+          description: MROWNERCONFIG, the TD owner configuration identifier as 96 hex characters.
         iommufd:
           type: boolean
           default: true
@@ -1118,7 +1127,7 @@ components:
           default: true
         vm_type:
           type: string
-          enum: ["Default", "SevSnp"]
+          enum: ["Default", "SevSnp", "Tdx"]
 
     MemoryZoneConfig:
       required:
