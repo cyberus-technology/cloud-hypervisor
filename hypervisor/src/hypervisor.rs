@@ -38,6 +38,13 @@ pub enum HypervisorError {
     #[cfg(feature = "tdx")]
     #[error("TDX is not supported on this host")]
     TdxUnavailable,
+    /// The host does not support the default VM type
+    #[error("The default VM type is not supported on this host")]
+    DefaultVmUnavailable,
+    /// The host does not support SEV-SNP
+    #[cfg(feature = "sev_snp")]
+    #[error("SEV-SNP is not supported on this host")]
+    SevSnpUnavailable,
     /// CpuId error
     #[error("Failed to get cpuid")]
     GetCpuId(#[source] anyhow::Error),

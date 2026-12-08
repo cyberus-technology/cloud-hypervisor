@@ -1529,13 +1529,26 @@ impl hypervisor::Hypervisor for KvmHypervisor {
 
         #[cfg(target_arch = "x86_64")]
         {
-            vm_type = match _config.cvm {
-                None => KVM_X86_DEFAULT_VM.into(),
+            use hypervisor::HypervisorError;
+
+            let supported_types = u32::try_from(self.kvm.check_extension_int(Cap::VmTypes))
+                .map_err(|_| HypervisorError::CheckExtensions(io::Error::last_os_error().into()))?;
+
+            let (requested_type, unavailable) = match _config.cvm {
+                None => (KVM_X86_DEFAULT_VM, HypervisorError::DefaultVmUnavailable),
                 #[cfg(feature = "sev_snp")]
-                Some(CvmConfig::SevSnp { .. }) => KVM_X86_SNP_VM.into(),
+                Some(CvmConfig::SevSnp { .. }) => {
+                    (KVM_X86_SNP_VM, HypervisorError::SevSnpUnavailable)
+                }
                 #[cfg(feature = "tdx")]
-                Some(CvmConfig::Tdx) => KVM_X86_TDX_VM.into(),
+                Some(CvmConfig::Tdx) => (KVM_X86_TDX_VM, HypervisorError::TdxUnavailable),
             };
+
+            if supported_types & (1 << requested_type) == 0 {
+                return Err(unavailable);
+            }
+
+            vm_type = u64::from(requested_type);
         }
 
         loop {
