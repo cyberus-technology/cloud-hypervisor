@@ -49,6 +49,13 @@ zerocopy = { version = "0.8.50", default-features = false, features = [
 [workspace]
 members = ["."]
 
+# Keep in sync with the patches in the root workspace.
+[patch.crates-io]
+kvm-bindings = { git = "https://github.com/cyberus-technology/rust-vmm", rev = "88bd82e7354c85b3bd7fc9c2316a716299a957f6" }
+kvm-ioctls = { git = "https://github.com/cyberus-technology/rust-vmm", rev = "88bd82e7354c85b3bd7fc9c2316a716299a957f6" }
+[patch."https://github.com/cyberus-technology/rust-vmm"]
+vmm-sys-util = { version = "0.15.0" }
+
 [[bin]]
 doc = false
 name = "balloon"
