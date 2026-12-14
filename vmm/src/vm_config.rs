@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
+#[cfg(feature = "tdx")]
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::ops::{Deref, DerefMut};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
@@ -76,6 +78,26 @@ pub const DEFAULT_MAX_PHYS_BITS: u8 = 46;
 /// The most significant bit (bit 47) is the shared bit.
 #[cfg(feature = "tdx")]
 pub(crate) const TDX_GPAW: u8 = 48;
+
+#[cfg(feature = "tdx")]
+/// Bit positions in ATTRIBUTES from the Intel TDX Module ABI Reference Specification,
+/// 348551-009US, November 2026, Table 3.23.
+/// https://web.archive.org/web/20261214095016/https://cdrdv2-public.intel.com/865802/intel-tdx-module-abi-spec-348551009.pdf
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+pub enum TdxAttribute {
+    Debug = 0,
+    HgsPlusProf = 4,
+    PerfProf = 5,
+    PmtProf = 6,
+    Icssd = 16,
+    ServtdExt = 17,
+    Lass = 27,
+    SeptVeDisable = 28,
+    Migratable = 29,
+    Pks = 30,
+    Tpa = 62,
+    Perfmon = 63,
+}
 
 pub fn default_cpuconfig_max_phys_bits() -> u8 {
     DEFAULT_MAX_PHYS_BITS
@@ -196,6 +218,8 @@ pub struct PlatformConfig {
     #[cfg(feature = "tdx")]
     #[serde(default)]
     pub tdx_mrownerconfig: Option<String>,
+    #[cfg(feature = "tdx")]
+    pub tdx_attributes: Option<BTreeSet<TdxAttribute>>,
     #[serde(default = "default_platformconfig_iommufd")]
     pub iommufd: bool,
     // Deserialized FDs are discarded.

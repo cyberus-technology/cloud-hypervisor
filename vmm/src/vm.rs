@@ -290,6 +290,10 @@ pub enum Error {
     #[error("Invalid TDX digest options")]
     InvalidTdxIdentity(#[source] ValidationError),
 
+    #[cfg(feature = "tdx")]
+    #[error("Invalid TDX attributes")]
+    InvalidTdxAttributes(#[source] ValidationError),
+
     #[cfg(feature = "guest_debug")]
     #[error("Error debugging VM")]
     Debug(#[source] DebuggableError),
@@ -1335,20 +1339,16 @@ impl Vm {
         };
 
         #[cfg(feature = "tdx")]
-        if let Some(identity) = vm_config
-            .lock()
-            .unwrap()
-            .tdx_platform()
-            .map(|platform| platform.tdx_identity())
-            .transpose()
-            .map_err(Error::InvalidTdxIdentity)?
-        {
+        if let Some(platform) = vm_config.lock().unwrap().tdx_platform() {
+            let identity = platform.tdx_identity().map_err(Error::InvalidTdxIdentity)?;
+
             // KVM_TDX_INIT_VM must precede the first vCPU.
             let caps = vm.tdx_capabilities().map_err(Error::InitializeTdx)?;
+            let attributes = platform
+                .tdx_attribute_mask_for_host(caps.supported_attrs)
+                .map_err(Error::InvalidTdxAttributes)?;
             vm.tdx_init(&hypervisor::TdxInitVmParams {
-                // TODO @coffeeri let the operator select the attributes.
-                // SEPT_VE_DISABLE suppresses the #VE for a pending private page.
-                attributes: 1 << 28,
+                attributes,
                 // TODO @olivereanderson filter xfam.
                 xfam: caps.supported_xfam,
                 mrconfigid: identity.mrconfigid,

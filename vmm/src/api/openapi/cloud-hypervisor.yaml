@@ -1110,6 +1110,23 @@ components:
           default: false
           deprecated: true
           description: Set vm_type to SevSnp to enable SEV-SNP.
+        tdx_attributes:
+          description: TD attributes set during VM initialization. SeptVeDisable is always set. Debug and Migratable are not allowed.
+          type: array
+          items:
+            type: string
+            enum:
+              - HgsPlusProf
+              - PerfProf
+              - PmtProf
+              - Icssd
+              - ServtdExt
+              - Lass
+              - SeptVeDisable
+              - Pks
+              - Tpa
+              - Perfmon
+          example: ["Pks", "Lass"]
         tdx_mrconfigid:
           type: string
           description: MRCONFIGID, the TD configuration identifier as 96 hex characters.

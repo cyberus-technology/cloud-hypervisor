@@ -555,10 +555,20 @@ pub enum ValidationError {
     #[cfg(feature = "tdx")]
     #[error("max_phys_bits {0} is too wide for a TD")]
     TdxMaxPhysBitsTooWide(u8),
-    /// TDX identifiers were given without selecting a TD
+    /// TDX platform options were given without selecting a TD
     #[cfg(feature = "tdx")]
-    #[error("tdx_mrconfigid/tdx_mrowner/tdx_mrownerconfig require 'vm_type=tdx'")]
-    TdxIdentityWithoutTdx,
+    #[error("TDX platform options require 'vm_type=tdx'")]
+    TdxOptionsWithoutTdx,
+    #[cfg(feature = "tdx")]
+    #[error("The TDX debug attribute is not allowed")]
+    TdxDebugNotAllowed,
+    #[cfg(feature = "tdx")]
+    #[error("TDX migration is not supported")]
+    TdxMigrationNotSupported,
+    /// The host does not support all requested TDX attributes
+    #[cfg(feature = "tdx")]
+    #[error("Host does not support TDX attributes {0:?}")]
+    UnsupportedTdxAttributes(BTreeSet<TdxAttribute>),
     /// A TDX identifier is not 96 hex characters
     #[cfg(feature = "tdx")]
     #[error("Invalid {0}: {1}")]
@@ -1108,6 +1118,13 @@ macro_rules! platform_syntax {
     };
 }
 
+#[cfg(feature = "tdx")]
+impl TdxAttribute {
+    fn bit(self) -> u64 {
+        1u64 << self as u8
+    }
+}
+
 impl PlatformConfig {
     #[cfg(all(feature = "sev_snp", feature = "tdx"))]
     pub const SYNTAX: &'static str = platform_syntax!(
@@ -1282,6 +1299,8 @@ impl PlatformConfig {
             tdx_mrowner,
             #[cfg(feature = "tdx")]
             tdx_mrownerconfig,
+            #[cfg(feature = "tdx")]
+            tdx_attributes: None,
             vfio_p2p_dma,
             vm_type,
         };
@@ -1335,14 +1354,58 @@ impl PlatformConfig {
         if self.vm_type == VmType::Tdx {
             // Fail when the operator supplies malformed identifiers.
             self.tdx_identity()?;
+            self.tdx_attribute_mask()?;
         } else if self.tdx_mrconfigid.is_some()
             || self.tdx_mrowner.is_some()
             || self.tdx_mrownerconfig.is_some()
+            || self.tdx_attributes.is_some()
         {
-            return Err(ValidationError::TdxIdentityWithoutTdx);
+            return Err(ValidationError::TdxOptionsWithoutTdx);
         }
 
         Ok(())
+    }
+
+    #[cfg(feature = "tdx")]
+    fn tdx_attribute_mask(&self) -> ValidationResult<u64> {
+        // Prevent EPT violations on pending private pages from causing #VEs.
+        let mut mask = TdxAttribute::SeptVeDisable.bit();
+        if let Some(attributes) = &self.tdx_attributes {
+            for &attribute in attributes {
+                match attribute {
+                    // Debug TDs grant the host access to private memory and vCPU state.
+                    TdxAttribute::Debug => return Err(ValidationError::TdxDebugNotAllowed),
+                    TdxAttribute::Migratable => {
+                        return Err(ValidationError::TdxMigrationNotSupported);
+                    }
+                    _ => mask |= attribute.bit(),
+                }
+            }
+        }
+        Ok(mask)
+    }
+
+    #[cfg(feature = "tdx")]
+    /// Returns the ATTRIBUTES mask for KVM_TDX_INIT_VM. `supported_attrs` is the
+    /// mask of attributes KVM reports through KVM_TDX_CAPABILITIES.
+    pub(crate) fn tdx_attribute_mask_for_host(
+        &self,
+        supported_attrs: u64,
+    ) -> ValidationResult<u64> {
+        let requested = self.tdx_attribute_mask()?;
+        let unsupported = requested & !supported_attrs;
+        if unsupported != 0 {
+            return Err(ValidationError::UnsupportedTdxAttributes(
+                self.tdx_attributes
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .chain([TdxAttribute::SeptVeDisable])
+                    .filter(|attr| unsupported & attr.bit() != 0)
+                    .collect(),
+            ));
+        }
+        Ok(requested)
     }
 
     #[cfg(feature = "tdx")]
@@ -8328,6 +8391,8 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             tdx_mrowner: None,
             #[cfg(feature = "tdx")]
             tdx_mrownerconfig: None,
+            #[cfg(feature = "tdx")]
+            tdx_attributes: None,
             vm_type: VmType::Default,
         }
     }
@@ -8442,6 +8507,86 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
         assert_eq!(
             config.validate(),
             Err(ValidationError::TdxMaxPhysBitsTooWide(48))
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_attributes() {
+        // SeptVeDisable (bit 28) is always set.
+        let mut platform: PlatformConfig = serde_json::from_str(r#"{"vm_type":"Tdx"}"#).unwrap();
+        assert_eq!(platform.tdx_attribute_mask(), Ok(1 << 28));
+
+        platform = serde_json::from_value(serde_json::json!({
+            "vm_type": "Tdx",
+            "tdx_attributes": ["Perfmon", "Lass", "SeptVeDisable"]
+        }))
+        .unwrap();
+        platform.validate().unwrap();
+        assert_eq!(
+            platform.tdx_attribute_mask(),
+            Ok((1 << 63) | (1 << 28) | (1 << 27))
+        );
+
+        platform.vm_type = VmType::Default;
+        assert_eq!(
+            platform.validate(),
+            Err(ValidationError::TdxOptionsWithoutTdx)
+        );
+
+        for (attribute, error) in [
+            ("Debug", ValidationError::TdxDebugNotAllowed),
+            ("Migratable", ValidationError::TdxMigrationNotSupported),
+        ] {
+            let mut platform: PlatformConfig = serde_json::from_value(serde_json::json!({
+                "vm_type": "Tdx",
+                "tdx_attributes": [attribute]
+            }))
+            .unwrap();
+            assert_eq!(platform.validate(), Err(error));
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_attribute_mask_for_host() {
+        let platform = PlatformConfig {
+            vm_type: VmType::Tdx,
+            tdx_attributes: Some(BTreeSet::from([
+                TdxAttribute::Icssd,
+                TdxAttribute::Lass,
+                TdxAttribute::Perfmon,
+            ])),
+            ..platform_fixture()
+        };
+        let requested = TdxAttribute::Icssd.bit()
+            | TdxAttribute::Lass.bit()
+            | TdxAttribute::Perfmon.bit()
+            | TdxAttribute::SeptVeDisable.bit();
+
+        assert_eq!(
+            platform.tdx_attribute_mask_for_host(
+                TdxAttribute::Lass.bit() | TdxAttribute::SeptVeDisable.bit()
+            ),
+            Err(ValidationError::UnsupportedTdxAttributes(BTreeSet::from([
+                TdxAttribute::Icssd,
+                TdxAttribute::Perfmon,
+            ])))
+        );
+        assert_eq!(
+            platform.tdx_attribute_mask_for_host(u64::MAX),
+            Ok(requested)
+        );
+
+        let platform = PlatformConfig {
+            vm_type: VmType::Tdx,
+            ..platform_fixture()
+        };
+        assert_eq!(
+            platform.tdx_attribute_mask_for_host(0),
+            Err(ValidationError::UnsupportedTdxAttributes(BTreeSet::from([
+                TdxAttribute::SeptVeDisable
+            ])))
         );
     }
 
