@@ -192,6 +192,9 @@ pub enum Error {
     /// Failed parsing platform parameters
     #[error("Error parsing --platform")]
     ParsePlatform(#[source] OptionParserError),
+    #[cfg(feature = "tdx")]
+    #[error("Unknown TDX attribute {0:?}")]
+    UnknownTdxAttribute(String),
     /// Failed parsing vDPA device
     #[error("Error parsing --vdpa")]
     ParseVdpa(#[source] OptionParserError),
@@ -1119,6 +1122,29 @@ macro_rules! platform_syntax {
 }
 
 #[cfg(feature = "tdx")]
+impl FromStr for TdxAttribute {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Self> {
+        match name {
+            "debug" => Ok(Self::Debug),
+            "hgs_plus_prof" => Ok(Self::HgsPlusProf),
+            "perf_prof" => Ok(Self::PerfProf),
+            "pmt_prof" => Ok(Self::PmtProf),
+            "icssd" => Ok(Self::Icssd),
+            "servtd_ext" => Ok(Self::ServtdExt),
+            "lass" => Ok(Self::Lass),
+            "sept_ve_disable" => Ok(Self::SeptVeDisable),
+            "migratable" => Ok(Self::Migratable),
+            "pks" => Ok(Self::Pks),
+            "tpa" => Ok(Self::Tpa),
+            "perfmon" => Ok(Self::Perfmon),
+            _ => Err(Error::UnknownTdxAttribute(name.to_owned())),
+        }
+    }
+}
+
+#[cfg(feature = "tdx")]
 impl TdxAttribute {
     fn bit(self) -> u64 {
         1u64 << self as u8
@@ -1129,14 +1155,14 @@ impl PlatformConfig {
     #[cfg(all(feature = "sev_snp", feature = "tdx"))]
     pub const SYNTAX: &'static str = platform_syntax!(
         ",vm_type=default|sev_snp|tdx,tdx_mrconfigid=<sha384_hex>,\
-         tdx_mrowner=<sha384_hex>,tdx_mrownerconfig=<sha384_hex>"
+         tdx_mrowner=<sha384_hex>,tdx_mrownerconfig=<sha384_hex>,tdx_attributes=[<list_of_attributes>]"
     );
     #[cfg(all(feature = "sev_snp", not(feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!(",vm_type=default|sev_snp");
     #[cfg(all(feature = "tdx", not(feature = "sev_snp")))]
     pub const SYNTAX: &'static str = platform_syntax!(
         ",vm_type=default|tdx,tdx_mrconfigid=<sha384_hex>,tdx_mrowner=<sha384_hex>,\
-         tdx_mrownerconfig=<sha384_hex>"
+         tdx_mrownerconfig=<sha384_hex>,tdx_attributes=[<list_of_attributes>]"
     );
     #[cfg(not(any(feature = "sev_snp", feature = "tdx")))]
     pub const SYNTAX: &'static str = platform_syntax!();
@@ -1204,6 +1230,8 @@ impl PlatformConfig {
         parser.add("tdx_mrowner");
         #[cfg(feature = "tdx")]
         parser.add("tdx_mrownerconfig");
+        #[cfg(feature = "tdx")]
+        parser.add("tdx_attributes");
         #[cfg(feature = "sev_snp")]
         parser.add("sev_snp");
         #[cfg(any(feature = "sev_snp", feature = "tdx"))]
@@ -1257,6 +1285,17 @@ impl PlatformConfig {
         let tdx_mrownerconfig = parser
             .is_set("tdx_mrownerconfig")
             .then(|| parser.get("tdx_mrownerconfig").unwrap_or_default());
+        #[cfg(feature = "tdx")]
+        let tdx_attributes = parser
+            .convert::<StringList>("tdx_attributes")
+            .map_err(Error::ParsePlatform)?
+            .map(|list| {
+                list.0
+                    .iter()
+                    .map(|name| name.trim().parse())
+                    .collect::<Result<_>>()
+            })
+            .transpose()?;
         #[cfg(feature = "sev_snp")]
         let sev_snp = parser
             .convert::<Toggle>("sev_snp")
@@ -1300,7 +1339,7 @@ impl PlatformConfig {
             #[cfg(feature = "tdx")]
             tdx_mrownerconfig,
             #[cfg(feature = "tdx")]
-            tdx_attributes: None,
+            tdx_attributes,
             vfio_p2p_dma,
             vm_type,
         };
@@ -8508,6 +8547,34 @@ id=\"{id}\",pci_segment={pci_segment},queue_sizes={queue_sizes}"
             config.validate(),
             Err(ValidationError::TdxMaxPhysBitsTooWide(48))
         );
+    }
+
+    #[test]
+    #[cfg(feature = "tdx")]
+    fn test_tdx_attributes_cli() -> Result<()> {
+        // SAFETY: These inputs never set iommufd_fd.
+        let parse = |value: &str| unsafe {
+            PlatformConfig::parse(&format!("vm_type=tdx,tdx_attributes={value}"))
+        };
+        let platform = parse("[pks,lass,lass]")?;
+        let json = serde_json::to_value(&platform).unwrap();
+        assert_eq!(json["tdx_attributes"], serde_json::json!(["Lass", "Pks"]));
+        // SeptVeDisable (bit 28) is set even when omitted from the list.
+        assert_eq!(
+            platform.tdx_attribute_mask(),
+            Ok((1 << 30) | (1 << 28) | (1 << 27))
+        );
+        assert!(matches!(parse("[]"), Err(Error::UnknownTdxAttribute(_))));
+        assert_eq!(
+            parse("debug")?.validate(),
+            Err(ValidationError::TdxDebugNotAllowed)
+        );
+        assert_eq!(
+            parse("migratable")?.validate(),
+            Err(ValidationError::TdxMigrationNotSupported)
+        );
+        assert!(matches!(parse("0x1"), Err(Error::UnknownTdxAttribute(_))));
+        Ok(())
     }
 
     #[test]
