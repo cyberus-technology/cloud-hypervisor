@@ -1343,12 +1343,13 @@ impl Vm {
             .transpose()
             .map_err(Error::InvalidTdxIdentity)?
         {
+            const TDX_ATTR_SEPT_VE_DISABLE: usize = 28;
+
             // KVM_TDX_INIT_VM must precede the first vCPU.
             let caps = vm.tdx_capabilities().map_err(Error::InitializeTdx)?;
             vm.tdx_init(&hypervisor::TdxInitVmParams {
-                // TODO @coffeeri let the operator select the attributes.
                 // SEPT_VE_DISABLE suppresses the #VE for a pending private page.
-                attributes: 1 << 28,
+                attributes: 1 << TDX_ATTR_SEPT_VE_DISABLE,
                 // TODO @olivereanderson filter xfam.
                 xfam: caps.supported_xfam,
                 mrconfigid: identity.mrconfigid,
