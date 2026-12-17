@@ -934,7 +934,7 @@
         "register": "EAX"
       },
       {
-        "replacements": "0x602e7",
+        "replacements": "0x600e7",
         "mask": "0x0"
       }
     ],
@@ -1326,7 +1326,7 @@
         "register": "EAX"
       },
       {
-        "replacements": "0x8",
+        "replacements": "0x0",
         "mask": "0x0"
       }
     ],
@@ -1340,7 +1340,7 @@
         "register": "EBX"
       },
       {
-        "replacements": "0xa80",
+        "replacements": "0x0",
         "mask": "0x0"
       }
     ],
