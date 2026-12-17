@@ -2908,7 +2908,7 @@
         "register": "EBX"
       },
       {
-        "replacements": "0x1",
+        "replacements": "0x00070001",
         "mask": "0x0"
       }
     ],
